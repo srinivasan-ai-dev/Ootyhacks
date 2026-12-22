@@ -233,7 +233,7 @@ export function ClaheDehazeViewer({ imageUrl, dehazedUrl, visionDiag, roiEvents 
 
       {dehazedUrl && (
         <div style={{ fontSize: 11, color: "var(--text-subtle)", display: "flex", justifyContent: "space-between" }}>
-          <span>Drag directly across the image to compare L-channel CLAHE enhancement</span>
+          <span>Drag across image — L-channel CLAHE removes haze/fog contrast{sharp < 0.25 ? " (optical blur remains)" : ""}</span>
           <span className="mono">{Math.round(sliderPct)}%</span>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link2, RefreshCw, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { CheckCircle2, Link2, RefreshCw, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { canopyApi } from "../api/client";
 import type { DiscoveryClustersResponse } from "../types/canopy";
 
@@ -8,15 +8,22 @@ interface Props {
 }
 
 type Pt = DiscoveryClustersResponse["points"][number];
+type ModFilter = "ALL" | "AUDIO" | "VISION";
+
+const isVisionPt = (p: Pt) => p.modality_mode === "IMAGE_ONLY";
+const isAudioPt = (p: Pt) => p.modality_mode !== "IMAGE_ONLY";
+
+const CLUSTER_COLORS = ["#06b6d4", "#a78bfa", "#10b981", "#f59e0b", "#38bdf8", "#f472b6"];
 
 export function DiscoveryClusters({ onOpenObs }: Props) {
   const [data, setData] = useState<DiscoveryClustersResponse | null>(null);
+  const [modFilter, setModFilter] = useState<ModFilter>("ALL");
   const [runSsl, setRunSsl] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [hoveredPt, setHoveredPt] = useState<{ pt: Pt; x: number; y: number } | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
 
-  // Pan & Zoom state
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
@@ -35,9 +42,17 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
 
   const handleRecluster = async () => {
     setBusy(true);
+    setStatusMsg(null);
     try {
-      await canopyApi.recluster(runSsl, 2);
+      const res = await canopyApi.recluster(runSsl, 2);
+      const cluCnt = String(res.clusters_created ?? "?");
+      const proj = String(res.projection_method ?? "UMAP");
+      const sil = res.silhouette_post_ssl != null ? Number(res.silhouette_post_ssl).toFixed(3) : "—";
+      const sslNote = runSsl ? (res.ssl_adapted ? " · SSL Adapted ✓" : " · SSL Reverted (guard)") : "";
+      setStatusMsg(`Re-clustered: ${cluCnt} clusters (${proj}, Silhouette=${sil}${sslNote})`);
       load();
+    } catch (e) {
+      setStatusMsg(`Error: ${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -56,113 +71,147 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
     if (!ctx) return;
     ctx.scale(dpr, dpr);
 
-    // Background + subtle grid
     ctx.fillStyle = "#060c0f";
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = "rgba(30, 50, 60, 0.45)";
+    ctx.strokeStyle = "rgba(30, 50, 60, 0.42)";
     ctx.lineWidth = 1;
     for (let i = 1; i < 8; i++) {
       ctx.beginPath(); ctx.moveTo((W * i) / 8, 0); ctx.lineTo((W * i) / 8, H); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, (H * i) / 8); ctx.lineTo(W, (H * i) / 8); ctx.stroke();
     }
 
-    const pts = data.points;
-    if (pts.length === 0) {
+    const activePts =
+      modFilter === "AUDIO"
+        ? data.points.filter(isAudioPt)
+        : modFilter === "VISION"
+          ? data.points.filter(isVisionPt)
+          : data.points;
+
+    if (activePts.length === 0) {
       ctx.fillStyle = "#8aa3b0";
       ctx.font = "13px sans-serif";
-      ctx.fillText("No unfamiliar/unlabelled cluster points yet. Click Re-Cluster Discovery.", 28, H / 2);
+      ctx.fillText("No points in this view. Click Re-Cluster or switch modality filter.", 28, H / 2);
+      screenPtsRef.current = [];
       return;
     }
 
-    const xs = pts.map((p) => p.umap_x);
-    const ys = pts.map((p) => p.umap_y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs) + 1e-6;
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys) + 1e-6;
+    const applyZoomPan = (bx: number, by: number): [number, number] => [
+      (bx - W / 2) * zoom + W / 2 + pan.x,
+      (by - H / 2) * zoom + H / 2 + pan.y,
+    ];
 
-    const toPx = (x: number, y: number): [number, number] => {
-      const bx = 56 + ((x - minX) / (maxX - minX)) * (W - 112);
-      const by = H - 52 - ((y - minY) / (maxY - minY)) * (H - 104);
-      return [
-        (bx - W / 2) * zoom + W / 2 + pan.x,
-        (by - H / 2) * zoom + H / 2 + pan.y,
-      ];
+    // Map each point into either full-canvas (single modality) OR clean Dual-Manifold split (ALL)
+    const mapBounds = (subset: Pt[], x0: number, x1: number, y0: number, y1: number) => {
+      const xs = subset.map((p) => p.umap_x);
+      const ys = subset.map((p) => p.umap_y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const dx = Math.max(0.2, maxX - minX);
+      const dy = Math.max(0.2, maxY - minY);
+      const map = new Map<string, [number, number]>();
+      for (const p of subset) {
+        const bx = x0 + ((p.umap_x - minX) / dx) * (x1 - x0);
+        const by = y1 - ((p.umap_y - minY) / dy) * (y1 - y0);
+        map.set(p.obs_id, applyZoomPan(bx, by));
+      }
+      return map;
     };
 
-    // Draw soft halo rings around each discovered cluster
-    for (const clu of data.clusters) {
-      const members = pts.filter((p) => p.cluster_id === clu.cluster_id);
-      if (members.length === 0) continue;
-      const mCoords = members.map((m) => toPx(m.umap_x, m.umap_y));
+    const posMap = new Map<string, [number, number]>();
+    if (modFilter === "ALL") {
+      const audPts = data.points.filter(isAudioPt);
+      const visPts = data.points.filter(isVisionPt);
+      const midX = W / 2;
+
+      // Subtle vertical divider & panel titles
+      ctx.save();
+      ctx.strokeStyle = "rgba(43, 69, 82, 0.8)";
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(midX, 28); ctx.lineTo(midX, H - 16); ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = "#67e8f9";
+      ctx.font = "bold 10.5px ui-monospace, monospace";
+      ctx.fillText(`AUDIO MANIFOLD · YAMNet/BirdNET 1024-d (${audPts.length})`, 18, 22);
+      ctx.fillStyle = "#c4b5fd";
+      ctx.fillText(`VISION MANIFOLD · BioCLIP 512-d (${visPts.length})`, midX + 18, 22);
+
+      if (audPts.length) {
+        for (const [k, v] of mapBounds(audPts, 48, midX - 48, 86, H - 68)) posMap.set(k, v);
+      }
+      if (visPts.length) {
+        for (const [k, v] of mapBounds(visPts, midX + 48, W - 48, 86, H - 68)) posMap.set(k, v);
+      }
+    } else {
+      for (const [k, v] of mapBounds(activePts, 68, W - 68, 78, H - 62)) posMap.set(k, v);
+    }
+
+    const colorByCluster = new Map<string, string>();
+    data.clusters.forEach((c, idx) => {
+      colorByCluster.set(c.cluster_id, c.classification === "ENV_ARTEFACT" ? "#64748b" : CLUSTER_COLORS[idx % CLUSTER_COLORS.length]);
+    });
+
+    // Cluster halo rings + smart non-overlapping label positions
+    data.clusters.forEach((clu, idx) => {
+      const members = activePts.filter((p) => p.cluster_id === clu.cluster_id);
+      if (members.length === 0) return;
+      const mCoords = members.map((m) => posMap.get(m.obs_id)!).filter(Boolean);
       const cx = mCoords.reduce((a, b) => a + b[0], 0) / mCoords.length;
       const cy = mCoords.reduce((a, b) => a + b[1], 0) / mCoords.length;
-      const maxR = Math.max(26, ...mCoords.map((p) => Math.hypot(p[0] - cx, p[1] - cy))) + 18;
-      const isArt = clu.classification === "ENV_ARTEFACT";
+      const maxR = Math.max(24, ...mCoords.map((p) => Math.hypot(p[0] - cx, p[1] - cy))) + 16;
+      const col = colorByCluster.get(clu.cluster_id) || "#06b6d4";
       const isSel = selectedClusterId === clu.cluster_id;
 
-      const grad = ctx.createRadialGradient(cx, cy, maxR * 0.2, cx, cy, maxR);
-      grad.addColorStop(0, isArt ? "rgba(100,116,139,0.14)" : "rgba(6,182,212,0.16)");
-      grad.addColorStop(1, "rgba(6,182,212,0.01)");
       ctx.beginPath();
       ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
+      ctx.fillStyle = `${col}1c`;
       ctx.fill();
-      ctx.strokeStyle = isSel ? "#10b981" : isArt ? "rgba(100,116,139,0.45)" : "rgba(6,182,212,0.38)";
-      ctx.lineWidth = isSel ? 2 : 1;
+      ctx.strokeStyle = isSel ? "#10b981" : `${col}88`;
+      ctx.lineWidth = isSel ? 2.4 : 1.2;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = isSel ? "#10b981" : isArt ? "#94a3b8" : "#67e8f9";
+      // Alternate label top/bottom so neighboring clusters never overlap
+      const labelY = idx % 2 === 0 ? cy - maxR - 9 : cy + maxR + 15;
+      ctx.fillStyle = isSel ? "#10b981" : col;
       ctx.font = "bold 11px ui-monospace, monospace";
-      ctx.fillText(`${clu.cluster_label} · ${clu.member_count} obs`, cx - 28, cy - maxR - 6);
-    }
+      ctx.textAlign = "center";
+      ctx.fillText(`${clu.cluster_label} · ${clu.member_count} obs`, cx, Math.max(38, Math.min(H - 10, labelY)));
+      ctx.textAlign = "left";
+    });
 
-    // Draw cross-modal links
-    for (const lnk of data.cross_modal_links) {
-      const ca = data.clusters.find((c) => c.cluster_id === lnk.audio_cluster_id);
-      const cv = data.clusters.find((c) => c.cluster_id === lnk.vision_cluster_id);
-      if (ca && cv) {
-        const p1 = toPx(Number(ca.centroid_umap_x ?? 0), Number(ca.centroid_umap_y ?? 0));
-        const p2 = toPx(Number(cv.centroid_umap_x ?? 0), Number(cv.centroid_umap_y ?? 0));
-        ctx.save();
-        ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = "#f59e0b";
-        ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // Draw dots & record hit targets
+    // Draw dots
     const hitList: Array<{ pt: Pt; sx: number; sy: number }> = [];
-    for (const pt of pts) {
-      const [px, py] = toPx(pt.umap_x, pt.umap_y);
+    for (const pt of activePts) {
+      const coords = posMap.get(pt.obs_id);
+      if (!coords) continue;
+      const [px, py] = coords;
       hitList.push({ pt, sx: px, sy: py });
-      const clu = data.clusters.find((c) => c.cluster_id === pt.cluster_id);
-      const isArt = clu?.classification === "ENV_ARTEFACT";
+      const col = pt.cluster_id ? (colorByCluster.get(pt.cluster_id) || "#06b6d4") : "#f59e0b";
       const isHov = hoveredPt?.pt.obs_id === pt.obs_id;
       const faded = selectedClusterId !== null && pt.cluster_id !== selectedClusterId;
 
-      ctx.globalAlpha = faded ? 0.28 : 1;
+      ctx.globalAlpha = faded ? 0.22 : 1;
       if (isHov) {
         ctx.beginPath();
-        ctx.arc(px, py, 13, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(16, 185, 129, 0.2)";
+        ctx.arc(px, py, 14, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
         ctx.fill();
       }
       ctx.beginPath();
-      ctx.arc(px, py, isHov ? 7.5 : 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = isArt ? "#64748b" : pt.gate_status === "UNFAMILIAR_BIOLOGICAL" ? "#06b6d4" : "#f59e0b";
+      ctx.arc(px, py, isHov ? 8 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = col;
       ctx.fill();
-      ctx.lineWidth = isHov ? 2 : 1;
+      ctx.lineWidth = isHov ? 2.2 : 1.2;
       ctx.strokeStyle = "#060c0f";
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
     screenPtsRef.current = hitList;
-  }, [data, hoveredPt, selectedClusterId, zoom, pan]);
+  }, [data, modFilter, hoveredPt, selectedClusterId, zoom, pan]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -177,7 +226,7 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
     let best: { pt: Pt; x: number; y: number; d: number } | null = null;
     for (const item of screenPtsRef.current) {
       const d = Math.hypot(item.sx - mx, item.sy - my);
-      if (d <= 14 && (!best || d < best.d)) best = { pt: item.pt, x: item.sx, y: item.sy, d };
+      if (d <= 15 && (!best || d < best.d)) best = { pt: item.pt, x: item.sx, y: item.sy, d };
     }
     setHoveredPt(best ? { pt: best.pt, x: best.x, y: best.y } : null);
   };
@@ -188,13 +237,9 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
     dragRef.current = { active: true, sx: e.clientX - rect.left, sy: e.clientY - rect.top, ox: pan.x, oy: pan.y };
   };
 
-  const handleClick = () => {
-    if (hoveredPt) onOpenObs(hoveredPt.pt.obs_id);
-  };
-
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 0.88;
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
     setZoom((z) => Math.max(0.6, Math.min(4.0, z * factor)));
   };
 
@@ -204,10 +249,10 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
         <div>
           <h2 className="font-display" style={{ margin: 0, fontSize: 18 }}>Uncharted Islands — Unknown Biological Clusters</h2>
           <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            Projection: <span className="mono">{data?.projection_method ?? "UMAP"}</span> · PCA-32 + HDBSCAN density clustering + 4-check Artefact Filter · Scroll to zoom, drag to pan, click dot to inspect
+            Dual-Manifold View (orthogonal Audio 1024-d &amp; Vision 512-d subspaces auto-expanded) · Scroll zoom, drag pan, click any dot
           </div>
         </div>
-        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 6, margin: 0, cursor: "pointer" }}>
             <input type="checkbox" checked={runSsl} onChange={(e) => setRunSsl(e.target.checked)} style={{ width: "auto" }} />
             Fit CPU InfoNCE SSL Adapter
@@ -218,16 +263,42 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
         </div>
       </div>
 
+      {statusMsg && (
+        <div className={`pill mono ${statusMsg.startsWith("Error") ? "threat" : "known"}`} style={{ padding: "7px 12px", borderRadius: 8 }}>
+          <CheckCircle2 size={13} /> {statusMsg}
+        </div>
+      )}
+
       <div className="triage-split">
         <div className="panel">
           <h3 className="panel-title">
-            <span>2D Embedding Constellation (HiDPI Canvas)</span>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <div style={{ display: "inline-flex", border: "1px solid var(--border-strong)", borderRadius: 7, overflow: "hidden" }}>
+              {(["ALL", "AUDIO", "VISION"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => { setModFilter(m); setZoom(1); setPan({ x: 0, y: 0 }); }}
+                  style={{
+                    border: 0,
+                    padding: "4px 10px",
+                    fontSize: 10.5,
+                    cursor: "pointer",
+                    background: modFilter === m ? "var(--emerald-dim)" : "var(--bg-root)",
+                    color: modFilter === m ? "var(--emerald)" : "var(--text-muted)",
+                    fontWeight: modFilter === m ? 700 : 500,
+                  }}
+                >
+                  {m === "ALL" ? "Dual Split (All)" : m === "AUDIO" ? "Audio Only" : "Vision Only"}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
               <button type="button" className="btn" style={{ padding: "3px 7px" }} onClick={() => setZoom((z) => Math.min(4, z * 1.2))} title="Zoom in"><ZoomIn size={13} /></button>
               <button type="button" className="btn" style={{ padding: "3px 7px" }} onClick={() => setZoom((z) => Math.max(0.6, z / 1.2))} title="Zoom out"><ZoomOut size={13} /></button>
               <button type="button" className="btn" style={{ padding: "3px 7px" }} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setSelectedClusterId(null); }} title="Reset view"><RotateCcw size={13} /></button>
             </div>
           </h3>
+
           <div style={{ position: "relative" }}>
             <canvas
               ref={canvasRef}
@@ -235,7 +306,7 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
               onMouseDown={handleMouseDown}
               onMouseUp={() => { dragRef.current.active = false; }}
               onMouseLeave={() => { dragRef.current.active = false; setHoveredPt(null); }}
-              onClick={handleClick}
+              onClick={() => { if (hoveredPt) onOpenObs(hoveredPt.pt.obs_id); }}
               onWheel={handleWheel}
               style={{ width: "100%", height: 460, display: "block", borderRadius: 10, border: "1px solid var(--border-strong)", cursor: hoveredPt ? "pointer" : "grab" }}
             />
@@ -244,8 +315,8 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
                 style={{
                   position: "absolute",
                   left: Math.min(hoveredPt.x + 14, 520),
-                  top: Math.max(8, hoveredPt.y - 68),
-                  background: "rgba(6, 11, 14, 0.94)",
+                  top: Math.max(8, hoveredPt.y - 72),
+                  background: "rgba(6, 11, 14, 0.95)",
                   border: "1px solid var(--emerald)",
                   borderRadius: 8,
                   padding: "7px 10px",
@@ -255,15 +326,23 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
                 }}
               >
                 <div className="mono" style={{ fontWeight: 700, color: "var(--emerald)" }}>{hoveredPt.pt.obs_id}</div>
-                <div style={{ color: "var(--text-muted)" }}>{hoveredPt.pt.site_id} · {hoveredPt.pt.modality_mode}</div>
-                <div className="mono">Priority: {hoveredPt.pt.priority_score.toFixed(1)} · Click to inspect</div>
+                <div style={{ color: "var(--text-muted)" }}>{hoveredPt.pt.cluster_label || "Unclustered"} · {hoveredPt.pt.site_id} · {hoveredPt.pt.modality_mode}</div>
+                <div className="mono">Priority: {hoveredPt.pt.priority_score.toFixed(1)} · Click to inspect →</div>
               </div>
             )}
           </div>
-          <div style={{ display: "flex", gap: 14, marginTop: 10, fontSize: 11, color: "var(--text-muted)" }} className="mono">
-            <span><span style={{ color: "#06b6d4" }}>●</span> Unknown Bio Candidate</span>
-            <span><span style={{ color: "#f59e0b" }}>●</span> Ambiguous / Cross-Modal</span>
-            <span><span style={{ color: "#64748b" }}>●</span> Env Artefact</span>
+
+          <div style={{ display: "flex", gap: 12, marginTop: 10, fontSize: 11, color: "var(--text-muted)", flexWrap: "wrap" }} className="mono">
+            {data?.clusters.map((c, idx) => (
+              <span key={c.cluster_id} style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }} onClick={() => setSelectedClusterId(selectedClusterId === c.cluster_id ? null : c.cluster_id)}>
+                <span style={{ width: 9, height: 9, borderRadius: "50%", background: CLUSTER_COLORS[idx % CLUSTER_COLORS.length], display: "inline-block" }} />
+                {c.cluster_label} ({c.modality_origin})
+              </span>
+            ))}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#f59e0b", display: "inline-block" }} />
+              Unclustered Outlier
+            </span>
           </div>
         </div>
 
@@ -278,55 +357,51 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
           </h3>
           {data?.cross_modal_links.map((lnk) => (
             <div key={lnk.link_id} className="pill ambiguous" style={{ padding: "7px 10px", borderRadius: 8, whiteSpace: "normal" }}>
-              <Link2 size={14} /> Cross-Modal Link: {lnk.audio_cluster_id} ↔ {lnk.vision_cluster_id} ({lnk.co_occurrence_count} co-occurrences at {lnk.shared_sites.join(", ")})
+              <Link2 size={14} /> Cross-Modal Link: {lnk.audio_cluster_id} ↔ {lnk.vision_cluster_id} ({lnk.co_occurrence_count} co-occurrences)
             </div>
           ))}
-          {(!data || data.clusters.length === 0) ? (
-            <div className="card" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              No clusters formed yet. Click Re-Cluster to run PCA-32 + HDBSCAN discovery.
-            </div>
-          ) : (
-            data.clusters.map((c) => {
-              const isSel = selectedClusterId === c.cluster_id;
-              return (
-                <div
-                  key={c.cluster_id}
-                  className="card"
-                  style={{
-                    fontSize: 12,
-                    cursor: "pointer",
-                    borderColor: isSel ? "var(--emerald)" : undefined,
-                    background: isSel ? "rgba(16,185,129,0.06)" : undefined,
-                  }}
-                  onClick={() => setSelectedClusterId(isSel ? null : c.cluster_id)}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <strong className="font-display" style={{ fontSize: 14 }}>{c.cluster_label} · {c.modality_origin}</strong>
-                    <span className={`pill mono ${c.classification === "BIOLOGICAL_CANDIDATE" ? "unfamiliar" : "noise"}`} style={{ fontSize: 10 }}>
-                      {c.classification}
-                    </span>
-                  </div>
-                  <p style={{ margin: "6px 0 8px", color: "var(--text-muted)", lineHeight: 1.45 }}>{c.summary_text}</p>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    <span className="pill mono" style={{ fontSize: 10 }}>Members: {c.member_count}</span>
-                    <span className="pill mono" style={{ fontSize: 10 }}>Sites: {c.site_spread}</span>
-                    <span className="pill mono" style={{ fontSize: 10 }}>Priority: {c.mean_priority_score.toFixed(1)}</span>
-                    {c.mean_ndsi != null && <span className="pill mono" style={{ fontSize: 10 }}>NDSI: {c.mean_ndsi.toFixed(2)}</span>}
-                    {c.sample_obs_ids[0] && (
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: "3px 9px", fontSize: 11, marginLeft: "auto" }}
-                        onClick={(e) => { e.stopPropagation(); onOpenObs(c.sample_obs_ids[0]); }}
-                      >
-                        Inspect Sample →
-                      </button>
-                    )}
-                  </div>
+          {data?.clusters.map((c, idx) => {
+            const isSel = selectedClusterId === c.cluster_id;
+            const col = c.classification === "ENV_ARTEFACT" ? "#64748b" : CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
+            return (
+              <div
+                key={c.cluster_id}
+                className="card"
+                style={{
+                  fontSize: 12,
+                  cursor: "pointer",
+                  borderLeft: `3px solid ${col}`,
+                  borderColor: isSel ? "var(--emerald)" : undefined,
+                  background: isSel ? "rgba(16,185,129,0.06)" : undefined,
+                }}
+                onClick={() => setSelectedClusterId(isSel ? null : c.cluster_id)}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <strong className="font-display" style={{ fontSize: 14, color: col }}>{c.cluster_label} · {c.modality_origin}</strong>
+                  <span className={`pill mono ${c.classification === "BIOLOGICAL_CANDIDATE" ? "unfamiliar" : "noise"}`} style={{ fontSize: 10 }}>
+                    {c.classification}
+                  </span>
                 </div>
-              );
-            })
-          )}
+                <p style={{ margin: "6px 0 8px", color: "var(--text-muted)", lineHeight: 1.45 }}>{c.summary_text}</p>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span className="pill mono" style={{ fontSize: 10 }}>Members: {c.member_count}</span>
+                  <span className="pill mono" style={{ fontSize: 10 }}>Sites: {c.site_spread}</span>
+                  <span className="pill mono" style={{ fontSize: 10 }}>Priority: {c.mean_priority_score.toFixed(1)}</span>
+                  {c.mean_ndsi != null && <span className="pill mono" style={{ fontSize: 10 }}>NDSI: {c.mean_ndsi.toFixed(2)}</span>}
+                  {c.sample_obs_ids[0] && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "3px 9px", fontSize: 11, marginLeft: "auto" }}
+                      onClick={(e) => { e.stopPropagation(); onOpenObs(c.sample_obs_ids[0]); }}
+                    >
+                      Inspect Sample →
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

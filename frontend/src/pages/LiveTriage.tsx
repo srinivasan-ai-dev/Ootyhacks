@@ -324,11 +324,15 @@ export function LiveTriage({ selectedObsId }: Props) {
                 <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Hierarchical Taxonomic Backoff</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {det.xai_evidence.taxonomic_backoff_chain.map((node) => (
-                    <div key={node.rank} style={{ display: "grid", gridTemplateColumns: "1fr 78px 46px", gap: 8, alignItems: "center", fontSize: 11.5 }}>
-                      <span style={{ display: "flex", alignItems: "center", gap: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {node.passed ? <CheckCircle2 size={13} color="#10b981" /> : <ShieldAlert size={13} color="#64748b" />}
-                        <strong className="mono" style={{ fontSize: 10.5, color: node.passed ? "var(--emerald)" : "var(--text-subtle)" }}>{node.rank}</strong>
-                        <span style={{ color: node.passed ? "var(--text-main)" : "var(--text-muted)" }}>{node.label}</span>
+                    <div key={node.rank} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 74px 46px", gap: 8, alignItems: "center", fontSize: 11.5 }}>
+                      <span style={{ display: "flex", alignItems: "flex-start", gap: 6, lineHeight: 1.35 }}>
+                        <span style={{ flexShrink: 0, marginTop: 1 }}>
+                          {node.passed ? <CheckCircle2 size={13} color="#10b981" /> : <ShieldAlert size={13} color="#64748b" />}
+                        </span>
+                        <span>
+                          <strong className="mono" style={{ fontSize: 10, color: node.passed ? "var(--emerald)" : "var(--text-subtle)", marginRight: 5 }}>{node.rank}</strong>
+                          <span style={{ color: node.passed ? "var(--text-main)" : "var(--text-muted)" }}>{node.label}</span>
+                        </span>
                       </span>
                       <div className="metric-bar-bg" style={{ marginTop: 0 }}>
                         <div
