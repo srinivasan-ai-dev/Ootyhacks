@@ -10,7 +10,9 @@ import { PriorityQueue } from "./pages/PriorityQueue";
 import { ProvenanceEval } from "./pages/ProvenanceEval";
 import type { HealthResponse } from "./types/canopy";
 
-type ViewId = "TRIAGE" | "CLUSTERS" | "TRENDS" | "PRIORITY" | "PROVENANCE" | "GHOST";
+type ViewId = "GHOST" | "TRIAGE" | "CLUSTERS" | "TRENDS" | "PRIORITY" | "PROVENANCE";
+
+const NAV_ORDER: ViewId[] = ["TRIAGE", "GHOST", "CLUSTERS", "TRENDS", "PRIORITY", "PROVENANCE"];
 
 export function App() {
   const [view, setView] = useState<ViewId>("TRIAGE");
@@ -22,6 +24,28 @@ export function App() {
     canopyApi.getHealth().then(setHealth).catch(() => {});
   }, []);
 
+  // Keyboard shortcuts: 1-6 switch tabs, M opens Mission Drawer, Esc closes
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "Escape") {
+        setMissionOpen(false);
+        return;
+      }
+      if (e.key.toLowerCase() === "m") {
+        setMissionOpen((prev) => !prev);
+        return;
+      }
+      const num = Number(e.key);
+      if (num >= 1 && num <= 6) {
+        setView(NAV_ORDER[num - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const openObsInTriage = (obsId: string) => {
     setSelectedObsId(obsId);
     setView("TRIAGE");
@@ -31,54 +55,68 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <div className="brand-dot" />
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 16c3-5 6-5 9 0s6 5 11-4" />
+              <path d="M2 20c4-4 7-4 10 0s6 3 10-3" opacity="0.55" />
+              <circle cx="12" cy="7" r="2.5" />
+            </svg>
+          </div>
           <div>
             <div className="brand-title">CANOPY-OS</div>
-            <div className="brand-sub">Beyond the Canopy · Multimodal Open-Set Biodiversity Intelligence</div>
+            <div className="brand-sub">
+              <span className="status-dot" />
+              <span>Offline Biodiversity Intelligence</span>
+            </div>
           </div>
         </div>
 
-        <nav className="nav-tabs">
+        <nav className="nav-tabs" aria-label="Main navigation">
           <button type="button" className={`nav-btn ${view === "TRIAGE" ? "active" : ""}`} onClick={() => setView("TRIAGE")}>
-            <Activity size={14} /> Live Triage
+            <Activity size={13} /> Live Triage <span className="kbd-hint">1</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ghost-highlight ${view === "GHOST" ? "active" : ""}`}
+            onClick={() => setView("GHOST")}
+            title="12th-Hour Bonus Mission: Sampling-Bias Correction & MILP"
+          >
+            <TrendingDown size={13} /> Ghost Population <span className="kbd-hint">2</span>
           </button>
           <button type="button" className={`nav-btn ${view === "CLUSTERS" ? "active" : ""}`} onClick={() => setView("CLUSTERS")}>
-            <Compass size={14} /> Uncharted Clusters
+            <Compass size={13} /> Clusters <span className="kbd-hint">3</span>
           </button>
           <button type="button" className={`nav-btn ${view === "TRENDS" ? "active" : ""}`} onClick={() => setView("TRENDS")}>
-            <Layers size={14} /> Ecological Trends
+            <Layers size={13} /> Trends <span className="kbd-hint">4</span>
           </button>
           <button type="button" className={`nav-btn ${view === "PRIORITY" ? "active" : ""}`} onClick={() => setView("PRIORITY")}>
-            <ListOrdered size={14} /> Priority Queue
+            <ListOrdered size={13} /> Priority <span className="kbd-hint">5</span>
           </button>
           <button type="button" className={`nav-btn ${view === "PROVENANCE" ? "active" : ""}`} onClick={() => setView("PROVENANCE")}>
-            <Award size={14} /> Provenance &amp; Eval
-          </button>
-          <button type="button" className={`nav-btn ${view === "GHOST" ? "active" : ""}`} onClick={() => setView("GHOST")}>
-            <TrendingDown size={14} /> Ghost Population
+            <Award size={13} /> Eval &amp; AI <span className="kbd-hint">6</span>
           </button>
         </nav>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
           {health && (
-            <span className={`pill mono ${health.offline_mode ? "ambiguous" : "known"}`}>
+            <span className={`pill mono ${health.offline_mode ? "ambiguous" : "known"}`} style={{ fontSize: 10.5 }}>
               {health.offline_mode && <WifiOff size={11} />}
               {health.active_species_prototypes} Taxa · {health.observation_count} Obs
             </span>
           )}
-          <button type="button" className="mission-btn" onClick={() => setMissionOpen(true)}>
-            <Zap size={14} /> 12 AM Mission Slot
+          <button type="button" className="mission-btn" onClick={() => setMissionOpen(true)} title="Open 12 AM Mission Drawer (Shortcut: M)">
+            <Zap size={13} /> 12 AM Slot
           </button>
         </div>
       </header>
 
-      <main className="main-content">
+      <main key={view} className="main-content view-fade">
         {view === "TRIAGE" && <LiveTriage selectedObsId={selectedObsId} onSelectObs={setSelectedObsId} />}
+        {view === "GHOST" && <GhostPopulation />}
         {view === "CLUSTERS" && <DiscoveryClusters onOpenObs={openObsInTriage} />}
         {view === "TRENDS" && <EcologicalTrends onOpenObs={openObsInTriage} />}
         {view === "PRIORITY" && <PriorityQueue onOpenObs={openObsInTriage} />}
         {view === "PROVENANCE" && <ProvenanceEval />}
-        {view === "GHOST" && <GhostPopulation />}
       </main>
 
       <MissionPanelSlot open={missionOpen} onClose={() => setMissionOpen(false)} />
@@ -87,4 +125,3 @@ export function App() {
 }
 
 export default App;
-
