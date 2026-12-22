@@ -9,20 +9,40 @@ interface Props {
 
 export function EcologicalTrends({ onOpenObs }: Props) {
   const [data, setData] = useState<EcologicalAnalyticsResponse | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = () => {
+    setErr(null);
+    canopyApi
+      .getEcologyAnalytics()
+      .then(setData)
+      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
+  };
 
   useEffect(() => {
-    canopyApi.getEcologyAnalytics().then(setData).catch(() => {});
+    load();
   }, []);
 
   if (!data) {
-    return <div className="panel" style={{ padding: 28, textAlign: "center" }}>Loading ecological telemetry...</div>;
+    return (
+      <div className="panel" style={{ padding: 28, textAlign: "center", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+        {err ? (
+          <>
+            <div className="pill threat" style={{ whiteSpace: "normal" }}>Failed to load ecological telemetry: {err}</div>
+            <button type="button" className="btn btn-primary" onClick={load}>Retry</button>
+          </>
+        ) : (
+          "Loading ecological telemetry..."
+        )}
+      </div>
+    );
   }
 
   const maxBandTotal = Math.max(
     1,
     ...data.elevation_bands.map((b) => b.known_count + b.unfamiliar_count + b.ambiguous_count + b.noise_count)
   );
-  const guilds = Array.from(new Set(data.diel_heatmap.map((d) => d.taxon_or_guild))).slice(0, 10);
+  const guilds = Array.from(new Set(data.diel_heatmap.map((d) => d.taxon_or_guild)));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -58,14 +78,14 @@ export function EcologicalTrends({ onOpenObs }: Props) {
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {data.elevation_bands.map((b) => {
-              const tot = Math.max(1, b.known_count + b.unfamiliar_count + b.ambiguous_count + b.noise_count);
+              const tot = b.known_count + b.unfamiliar_count + b.ambiguous_count + b.noise_count;
               const wPct = (cnt: number) => `${(cnt / maxBandTotal) * 100}%`;
               return (
                 <div key={b.band_label} className="card" style={{ fontSize: 12 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                     <strong className="mono">{b.band_label}</strong>
                     <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      Richness {b.species_richness} · Total {b.known_count + b.unfamiliar_count + b.ambiguous_count + b.noise_count}
+                      Richness {b.species_richness} · Total {tot}
                     </span>
                   </div>
                   <div style={{ display: "flex", height: 14, borderRadius: 999, overflow: "hidden", background: "var(--bg-root)", border: "1px solid var(--border)" }} title={`Known ${b.known_count} · Unknown ${b.unfamiliar_count} · Ambig ${b.ambiguous_count} · Noise ${b.noise_count} (total ${tot})`}>
@@ -80,7 +100,7 @@ export function EcologicalTrends({ onOpenObs }: Props) {
           </div>
         </div>
 
-        <div className="panel">
+        <div className="panel" style={{ overflowX: "auto" }}>
           <h3 className="panel-title">Sensor Sites Telemetry</h3>
           <table className="telemetry-table">
             <thead>
@@ -181,7 +201,7 @@ export function EcologicalTrends({ onOpenObs }: Props) {
         )}
       </div>
 
-      <div className="panel">
+      <div className="panel" style={{ overflowX: "auto" }}>
         <h3 className="panel-title">Ecological Anomaly &amp; Priority Feed</h3>
         <table className="telemetry-table">
           <thead>

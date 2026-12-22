@@ -17,28 +17,73 @@ const CLUSTER_COLORS = ["#06b6d4", "#a78bfa", "#10b981", "#f59e0b", "#38bdf8", "
 
 export function DiscoveryClusters({ onOpenObs }: Props) {
   const [data, setData] = useState<DiscoveryClustersResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [modFilter, setModFilter] = useState<ModFilter>("ALL");
   const [runSsl, setRunSsl] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [hoveredPt, setHoveredPt] = useState<{ pt: Pt; x: number; y: number } | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  const [canvasTick, setCanvasTick] = useState(0);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
     active: false, sx: 0, sy: 0, ox: 0, oy: 0,
   });
+  const movedRef = useRef(false);
   const screenPtsRef = useRef<Array<{ pt: Pt; sx: number; sy: number }>>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const load = () => {
-    canopyApi.getClusters().then(setData).catch(() => {});
+    setLoading(true);
+    setLoadErr(null);
+    canopyApi
+      .getClusters()
+      .then((res) => {
+        setData(res);
+      })
+      .catch((e) => {
+        setLoadErr(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     load();
   }, []);
+
+  // Global mouseup guard so dragging outside canvas releases cleanly
+  useEffect(() => {
+    const onUp = () => {
+      dragRef.current.active = false;
+    };
+    window.addEventListener("mouseup", onUp);
+    return () => window.removeEventListener("mouseup", onUp);
+  }, []);
+
+  // Non-passive wheel listener for smooth zoom without scrolling the page
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      setZoom((z) => Math.max(0.6, Math.min(4.0, z * factor)));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [data]);
+
+  // ResizeObserver redraw on container resize
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setCanvasTick((t) => t + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [data]);
 
   const handleRecluster = async () => {
     setBusy(true);
@@ -153,17 +198,33 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
       colorByCluster.set(c.cluster_id, c.classification === "ENV_ARTEFACT" ? "#64748b" : CLUSTER_COLORS[idx % CLUSTER_COLORS.length]);
     });
 
-    // Cluster halo rings + smart non-overlapping label positions
-    data.clusters.forEach((clu, idx) => {
-      const members = activePts.filter((p) => p.cluster_id === clu.cluster_id);
-      if (members.length === 0) return;
+    // Cluster halo rings — in Dual Split (ALL) mode draw separate halo per populated side
+    // so NO halo ever slices across the center divider.
+    const drawHaloGroup = (
+      members: Pt[],
+      col: string,
+      isSel: boolean,
+      label: string,
+      idx: number,
+      xClipMin?: number,
+      xClipMax?: number
+    ) => {
       const mCoords = members.map((m) => posMap.get(m.obs_id)!).filter(Boolean);
+      if (mCoords.length === 0) return;
       const cx = mCoords.reduce((a, b) => a + b[0], 0) / mCoords.length;
       const cy = mCoords.reduce((a, b) => a + b[1], 0) / mCoords.length;
-      const maxR = Math.max(24, ...mCoords.map((p) => Math.hypot(p[0] - cx, p[1] - cy))) + 16;
-      const col = colorByCluster.get(clu.cluster_id) || "#06b6d4";
-      const isSel = selectedClusterId === clu.cluster_id;
+      let maxR = Math.max(24, ...mCoords.map((p) => Math.hypot(p[0] - cx, p[1] - cy))) + 16;
+      if (xClipMin !== undefined && xClipMax !== undefined) {
+        const halfAvail = Math.max(18, Math.min(cx - xClipMin, xClipMax - cx) - 6);
+        maxR = Math.min(maxR, halfAvail);
+      }
 
+      ctx.save();
+      if (xClipMin !== undefined && xClipMax !== undefined) {
+        ctx.beginPath();
+        ctx.rect(xClipMin, 0, Math.max(0, xClipMax - xClipMin), H);
+        ctx.clip();
+      }
       ctx.beginPath();
       ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
       ctx.fillStyle = `${col}1c`;
@@ -174,13 +235,51 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Alternate label top/bottom so neighboring clusters never overlap
       const labelY = idx % 2 === 0 ? cy - maxR - 9 : cy + maxR + 15;
       ctx.fillStyle = isSel ? "#10b981" : col;
       ctx.font = "bold 11px ui-monospace, monospace";
       ctx.textAlign = "center";
-      ctx.fillText(`${clu.cluster_label} · ${clu.member_count} obs`, cx, Math.max(38, Math.min(H - 10, labelY)));
+      ctx.fillText(label, cx, Math.max(40, Math.min(H - 10, labelY)));
       ctx.textAlign = "left";
+      ctx.restore();
+    };
+
+    data.clusters.forEach((clu, idx) => {
+      const members = activePts.filter((p) => p.cluster_id === clu.cluster_id);
+      if (members.length === 0) return;
+      const col = colorByCluster.get(clu.cluster_id) || "#06b6d4";
+      const isSel = selectedClusterId === clu.cluster_id;
+
+      if (modFilter === "ALL") {
+        const midX = W / 2;
+        const leftMembers = members.filter(isAudioPt);
+        const rightMembers = members.filter(isVisionPt);
+        const isSplit = leftMembers.length > 0 && rightMembers.length > 0;
+        if (leftMembers.length > 0) {
+          drawHaloGroup(
+            leftMembers,
+            col,
+            isSel,
+            isSplit ? `${clu.cluster_label} (${leftMembers.length}/${members.length})` : `${clu.cluster_label} · ${clu.member_count} obs`,
+            idx,
+            0,
+            midX - 2
+          );
+        }
+        if (rightMembers.length > 0) {
+          drawHaloGroup(
+            rightMembers,
+            col,
+            isSel,
+            isSplit ? `${clu.cluster_label} (${rightMembers.length}/${members.length})` : `${clu.cluster_label} · ${clu.member_count} obs`,
+            idx + (isSplit ? 1 : 0),
+            midX + 2,
+            W
+          );
+        }
+      } else {
+        drawHaloGroup(members, col, isSel, `${clu.cluster_label} · ${clu.member_count} obs`, idx);
+      }
     });
 
     // Draw dots
@@ -211,7 +310,7 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
       ctx.globalAlpha = 1;
     }
     screenPtsRef.current = hitList;
-  }, [data, modFilter, hoveredPt, selectedClusterId, zoom, pan]);
+  }, [data, modFilter, hoveredPt, selectedClusterId, zoom, pan, canvasTick]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -220,7 +319,12 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
     const my = e.clientY - rect.top;
 
     if (dragRef.current.active) {
-      setPan({ x: dragRef.current.ox + (mx - dragRef.current.sx), y: dragRef.current.oy + (my - dragRef.current.sy) });
+      const dx = mx - dragRef.current.sx;
+      const dy = my - dragRef.current.sy;
+      if (Math.hypot(dx, dy) > 4) {
+        movedRef.current = true;
+      }
+      setPan({ x: dragRef.current.ox + dx, y: dragRef.current.oy + dy });
       return;
     }
     let best: { pt: Pt; x: number; y: number; d: number } | null = null;
@@ -234,14 +338,35 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
+    movedRef.current = false;
     dragRef.current = { active: true, sx: e.clientX - rect.left, sy: e.clientY - rect.top, ox: pan.x, oy: pan.y };
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((z) => Math.max(0.6, Math.min(4.0, z * factor)));
-  };
+  const canvasW = canvasRef.current?.clientWidth || 720;
+  const canvasH = canvasRef.current?.clientHeight || 460;
+  const tooltipLeft = hoveredPt
+    ? hoveredPt.x + 280 > canvasW
+      ? Math.max(8, hoveredPt.x - 270)
+      : hoveredPt.x + 14
+    : 0;
+  const tooltipTop = hoveredPt
+    ? hoveredPt.y - 78 < 8
+      ? Math.min(canvasH - 86, hoveredPt.y + 14)
+      : Math.max(8, hoveredPt.y - 78)
+    : 0;
+
+  if (loading && !data) {
+    return <div className="panel" style={{ padding: 28, textAlign: "center" }}>Loading discovery clusters...</div>;
+  }
+
+  if (loadErr && !data) {
+    return (
+      <div className="panel" style={{ padding: 28, textAlign: "center", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+        <div className="pill threat" style={{ whiteSpace: "normal" }}>Failed to load clusters: {loadErr}</div>
+        <button type="button" className="btn btn-primary" onClick={load}>Retry</button>
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -306,16 +431,16 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
               onMouseDown={handleMouseDown}
               onMouseUp={() => { dragRef.current.active = false; }}
               onMouseLeave={() => { dragRef.current.active = false; setHoveredPt(null); }}
-              onClick={() => { if (hoveredPt) onOpenObs(hoveredPt.pt.obs_id); }}
-              onWheel={handleWheel}
+              onClick={() => { if (!movedRef.current && hoveredPt) onOpenObs(hoveredPt.pt.obs_id); }}
               style={{ width: "100%", height: 460, display: "block", borderRadius: 10, border: "1px solid var(--border-strong)", cursor: hoveredPt ? "pointer" : "grab" }}
             />
             {hoveredPt && (
               <div
                 style={{
                   position: "absolute",
-                  left: Math.min(hoveredPt.x + 14, 520),
-                  top: Math.max(8, hoveredPt.y - 72),
+                  left: tooltipLeft,
+                  top: tooltipTop,
+                  maxWidth: 260,
                   background: "rgba(6, 11, 14, 0.95)",
                   border: "1px solid var(--emerald)",
                   borderRadius: 8,
@@ -333,12 +458,15 @@ export function DiscoveryClusters({ onOpenObs }: Props) {
           </div>
 
           <div style={{ display: "flex", gap: 12, marginTop: 10, fontSize: 11, color: "var(--text-muted)", flexWrap: "wrap" }} className="mono">
-            {data?.clusters.map((c, idx) => (
-              <span key={c.cluster_id} style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }} onClick={() => setSelectedClusterId(selectedClusterId === c.cluster_id ? null : c.cluster_id)}>
-                <span style={{ width: 9, height: 9, borderRadius: "50%", background: CLUSTER_COLORS[idx % CLUSTER_COLORS.length], display: "inline-block" }} />
-                {c.cluster_label} ({c.modality_origin})
-              </span>
-            ))}
+            {data?.clusters.map((c, idx) => {
+              const col = c.classification === "ENV_ARTEFACT" ? "#64748b" : CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
+              return (
+                <span key={c.cluster_id} style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }} onClick={() => setSelectedClusterId(selectedClusterId === c.cluster_id ? null : c.cluster_id)}>
+                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: col, display: "inline-block" }} />
+                  {c.cluster_label} ({c.modality_origin}){c.classification === "ENV_ARTEFACT" ? " · Artefact" : ""}
+                </span>
+              );
+            })}
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#f59e0b", display: "inline-block" }} />
               Unclustered Outlier

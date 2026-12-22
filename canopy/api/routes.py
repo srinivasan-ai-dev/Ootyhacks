@@ -284,8 +284,13 @@ def api_get_observation(obs_id: str) -> dict[str, Any]:
     row = conn.execute(
         """
         SELECT d.*, o.seq_id, o.site_id, o.captured_at, o.elevation_m, o.habitat,
-               o.audio_path, o.image_path, o.imputed_fields_json, o.source_split
-        FROM detections d JOIN observations o ON d.obs_id = o.obs_id
+               o.audio_path, o.image_path, o.imputed_fields_json, o.source_split,
+               s.common_name AS predicted_common_name
+        FROM detections d
+        JOIN observations o ON d.obs_id = o.obs_id
+        LEFT JOIN species_reference s
+          ON d.predicted_taxon_id = s.taxon_id
+          OR (d.predicted_taxon_id IS NULL AND d.predicted_taxon IS NOT NULL AND s.scientific_name = d.predicted_taxon)
         WHERE o.obs_id = ?
         """,
         (obs_id,),
@@ -310,7 +315,7 @@ def api_get_observation(obs_id: str) -> dict[str, Any]:
         "gate_status": r["gate_status"],
         "gate_substatus": r["gate_substatus"],
         "predicted_taxon": r["predicted_taxon"],
-        "predicted_common_name": r["predicted_taxon"],
+        "predicted_common_name": r["predicted_common_name"] or r["predicted_taxon"],
         "taxonomic_backoff_rank": r["taxonomic_backoff_rank"],
         "taxonomic_backoff_label": r["taxonomic_backoff_label"],
         "taxonomic_backoff_score": r["taxonomic_backoff_score"],

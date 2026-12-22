@@ -9,29 +9,60 @@ import pandas as pd
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 
+def _reserve_cost(
+    df: pd.DataFrame,
+    picked_ids: set[Any],
+    reg_counts: dict[str, int],
+    regions: list[str],
+    min_per_region: int,
+    *,
+    by_col: str = "site_id",
+) -> int | None:
+    """Minimum cost needed to satisfy remaining min_per_region quotas from unselected rows."""
+    reserve = 0
+    for r in regions:
+        need = max(0, min_per_region - reg_counts[r])
+        if need == 0:
+            continue
+        rem_costs = np.sort(
+            df.loc[(df["region"] == r) & (~df[by_col].isin(picked_ids)), "audit_cost"].to_numpy(dtype=int)
+        )
+        if len(rem_costs) < need:
+            return None
+        reserve += int(np.sum(rem_costs[:need]))
+    return reserve
+
+
 def _greedy_baseline(df: pd.DataFrame, budget: int, min_per_region: int) -> dict[str, Any]:
-    """Simple ratio greedy baseline respecting region minimums for benchmark comparison."""
-    selected: list[str] = []
+    """Ratio greedy baseline respecting region minimums with remaining-quota budget reservation."""
+    selected: set[str] = set()
     remaining = budget
     regions = sorted(df["region"].unique())
+    reg_counts = {r: 0 for r in regions}
 
-    # Satisfy minimum per region first using cheapest high-efficiency sites
+    # Satisfy minimum per region first, reserving budget for remaining unsatisfied regions
     for reg in regions:
         sub = df[df["region"] == reg].sort_values("voi_per_cost", ascending=False)
-        cnt = 0
         for _, row in sub.iterrows():
+            if reg_counts[reg] >= min_per_region:
+                break
+            sid = str(row["site_id"])
             c = int(row["audit_cost"])
-            if cnt < min_per_region and c <= remaining:
-                selected.append(str(row["site_id"]))
+            trial_picked = selected | {sid}
+            trial_counts = dict(reg_counts)
+            trial_counts[reg] += 1
+            reserve = _reserve_cost(df, trial_picked, trial_counts, regions, min_per_region, by_col="site_id")
+            if reserve is not None and c + reserve <= remaining:
+                selected.add(sid)
                 remaining -= c
-                cnt += 1
+                reg_counts[reg] += 1
 
     # Fill remaining budget by voi_per_cost
     rest = df[~df["site_id"].isin(selected)].sort_values("voi_per_cost", ascending=False)
     for _, row in rest.iterrows():
         c = int(row["audit_cost"])
         if c <= remaining:
-            selected.append(str(row["site_id"]))
+            selected.add(str(row["site_id"]))
             remaining -= c
 
     sel_df = df[df["site_id"].isin(selected)]
@@ -43,33 +74,48 @@ def _greedy_baseline(df: pd.DataFrame, budget: int, min_per_region: int) -> dict
 
 
 def _random_baseline(df: pd.DataFrame, budget: int, min_per_region: int, trials: int = 200) -> dict[str, Any]:
-    """Average feasible random baseline over 200 deterministic trials."""
+    """Average feasible random baseline over deterministic trials with quota budget reservation."""
     rng = np.random.default_rng(2026)
     regions = sorted(df["region"].unique())
     vois: list[float] = []
     for _ in range(trials):
-        picked: list[int] = []
+        picked: set[int] = set()
         rem = budget
+        reg_counts = {r: 0 for r in regions}
         for reg in regions:
             idxs = df.index[df["region"] == reg].to_numpy().copy()
             rng.shuffle(idxs)
-            cnt = 0
             for idx in idxs:
-                c = int(df.at[idx, "audit_cost"])
-                if cnt < min_per_region and c <= rem:
-                    picked.append(int(idx))
+                if reg_counts[reg] >= min_per_region:
+                    break
+                i_idx = int(idx)
+                c = int(df.at[i_idx, "audit_cost"])
+                trial_picked = picked | {i_idx}
+                trial_counts = dict(reg_counts)
+                trial_counts[reg] += 1
+                reserve = _reserve_cost(
+                    df, trial_picked, trial_counts, regions, min_per_region, by_col="_idx"
+                )
+                if reserve is not None and c + reserve <= rem:
+                    picked.add(i_idx)
                     rem -= c
-                    cnt += 1
-        rest = np.array([i for i in df.index if i not in picked], dtype=int)
+                    reg_counts[reg] += 1
+        if not all(reg_counts[r] >= min_per_region for r in regions):
+            continue
+        rest = np.array([int(i) for i in df.index if int(i) not in picked], dtype=int)
         rng.shuffle(rest)
         for idx in rest:
             c = int(df.at[idx, "audit_cost"])
             if c <= rem:
-                picked.append(int(idx))
+                picked.add(int(idx))
                 rem -= c
         if picked:
-            vois.append(float(df.loc[picked, "voi_score"].sum()))
-    return {"mean_voi": round(float(np.mean(vois)), 4) if vois else 0.0, "trials": trials}
+            vois.append(float(df.loc[sorted(picked), "voi_score"].sum()))
+    return {
+        "mean_voi": round(float(np.mean(vois)), 4) if vois else 0.0,
+        "trials": trials,
+        "feasible_trials": len(vois),
+    }
 
 
 def optimize_verification_sites(
@@ -91,8 +137,13 @@ def optimize_verification_sites(
                  sum_{i in r} x_i >= min_per_region   for each region r
                  x_i in {0, 1}
     """
-    w_sum = max(w_uncertainty + w_local_loss + w_bias_gap, 1e-9)
-    wu, wl, wb = w_uncertainty / w_sum, w_local_loss / w_sum, w_bias_gap / w_sum
+    raw_w_sum = w_uncertainty + w_local_loss + w_bias_gap
+    weights_warning: str | None = None
+    if raw_w_sum <= 1e-9:
+        wu = wl = wb = 1.0 / 3.0
+        weights_warning = "All weights were zero; defaulted to equal weights."
+    else:
+        wu, wl, wb = w_uncertainty / raw_w_sum, w_local_loss / raw_w_sum, w_bias_gap / raw_w_sum
 
     sp_w = dict(zip(species_df["species_id"], species_df["conservation_weight"]))
     w3 = site_wave_df[site_wave_df["wave"] == "W3"].copy()
@@ -124,6 +175,31 @@ def optimize_verification_sites(
     costs = pool["audit_cost"].to_numpy(dtype=float)
     voi = pool["voi_score"].to_numpy(dtype=float)
     regions = sorted(pool["region"].unique())
+
+    # Explicit feasibility pre-check before calling MILP
+    if budget < 0:
+        raise ValueError(f"Budget must be non-negative (got {budget}).")
+    if min_per_region < 0:
+        raise ValueError(f"min_per_region must be non-negative (got {min_per_region}).")
+    min_feasible_cost = 0
+    region_min_breakdown: dict[str, int] = {}
+    for reg in regions:
+        reg_costs = np.sort(pool.loc[pool["region"] == reg, "audit_cost"].to_numpy(dtype=int))
+        if len(reg_costs) < min_per_region:
+            raise ValueError(
+                f"Infeasible constraints: region {reg} has only {len(reg_costs)} candidate sites, "
+                f"fewer than min_per_region={min_per_region}."
+            )
+        c_min = int(np.sum(reg_costs[:min_per_region]))
+        region_min_breakdown[reg] = c_min
+        min_feasible_cost += c_min
+    if min_feasible_cost > budget:
+        raise ValueError(
+            f"Infeasible budget: budget={budget} is below minimum cost {min_feasible_cost} "
+            f"required for min_per_region={min_per_region} ({region_min_breakdown})."
+        )
+
+    pool["_idx"] = pool.index
 
     # Build linear constraints: row 0 = budget cap; rows 1..R = regional minimums
     rows_a = [costs]
@@ -168,6 +244,7 @@ def optimize_verification_sites(
         "region_counts": region_counts,
         "constraints_verified": True,
         "weights": {"w_uncertainty": round(wu, 3), "w_local_loss": round(wl, 3), "w_bias_gap": round(wb, 3)},
+        "weights_warning": weights_warning,
         "total_voi": opt_voi,
         "expected_local_losses_covered": round(float(sel["expected_local_losses"].sum()), 3),
         "gain_vs_greedy_pct": round(((opt_voi - greedy["total_voi"]) / max(greedy["total_voi"], 1e-6)) * 100.0, 2),

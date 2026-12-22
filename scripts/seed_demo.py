@@ -22,8 +22,34 @@ from canopy.pipeline import analyze_observation, ensure_default_taxonomic_anchor
 
 
 def write_dataset_card(inat_items: list[dict[str, Any]], stress_items: list[dict[str, Any]], clean_stats: dict[str, int]) -> None:
-    real_imgs = sum(1 for r in inat_items if r.get("image_path"))
-    real_auds = sum(1 for r in inat_items if r.get("audio_path"))
+    conn = get_connection()
+    split_counts: dict[str, dict[str, int]] = {}
+    for split in ("field", "stress", "unlabelled"):
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN image_path IS NOT NULL THEN 1 ELSE 0 END) AS imgs,
+                SUM(CASE WHEN audio_path IS NOT NULL THEN 1 ELSE 0 END) AS auds
+            FROM observations
+            WHERE source_split = ? AND is_duplicate = 0
+            """,
+            (split,),
+        ).fetchone()
+        split_counts[split] = {
+            "total": int(row["total"] or 0),
+            "imgs": int(row["imgs"] or 0),
+            "auds": int(row["auds"] or 0),
+        }
+
+    real_imgs = split_counts["field"]["imgs"] or sum(1 for r in inat_items if r.get("image_path"))
+    real_auds = split_counts["field"]["auds"] or sum(1 for r in inat_items if r.get("audio_path"))
+    stress_imgs = split_counts["stress"]["imgs"] if split_counts["stress"]["total"] else sum(1 for r in stress_items if r.get("image_path"))
+    stress_auds = split_counts["stress"]["auds"] if split_counts["stress"]["total"] else sum(1 for r in stress_items if r.get("audio_path"))
+    unlab_imgs = split_counts["unlabelled"]["imgs"]
+    unlab_auds = split_counts["unlabelled"]["auds"]
+    unlab_total = split_counts["unlabelled"]["total"]
+
     held_names = [s["scientific_name"] for s in NILGIRIS_SPECIES_CATALOG if s["is_held_out"] == 1]
     known_names = [s["scientific_name"] for s in NILGIRIS_SPECIES_CATALOG if s["is_held_out"] == 0]
 
@@ -33,7 +59,8 @@ def write_dataset_card(inat_items: list[dict[str, Any]], stress_items: list[dict
         "| Source Split | Origin & License | Image Count | Audio Count | Notes |\n"
         "| :--- | :--- | :---: | :---: | :--- |\n"
         f"| **Real Biodiversity Field Media** | iNaturalist Research-Grade API v1 (CC-BY / CC0 / CC-BY-NC) | {real_imgs} | {real_auds} | Western Ghats (`place_id=53229`) & Nilgiris catalog taxa |\n"
-        f"| **Controlled Stress Test (`[SYNTHETIC]`)** | Deterministic DSP / Dark-Channel / Gaussian Blur Fixtures | 2 | 3 | Explicitly tagged `source_split=stress`; excluded from clean accuracy |\n\n"
+        f"| **Controlled Stress Test (`[SYNTHETIC]`)** | Deterministic DSP / Dark-Channel / Gaussian Blur Fixtures | {stress_imgs} | {stress_auds} | Explicitly tagged `source_split=stress`; excluded from clean accuracy |\n"
+        f"| **Unlabelled Discovery Split** | Synthetic unlabelled replicates (`{unlab_total}` rows) | {unlab_imgs} | {unlab_auds} | Tagged `source_split=unlabelled` for UMAP + HDBSCAN discovery |\n\n"
         "## 2. Open-Set Isolation Policy\n"
         f"- **Known Reference Species (`is_held_out=0`, {len(known_names)}):** {', '.join(known_names)}\n"
         f"- **Held-Out Unseen Species (`is_held_out=1`, {len(held_names)}):** {', '.join(held_names)} *(strictly excluded from prototypes & Adaption training)*\n\n"

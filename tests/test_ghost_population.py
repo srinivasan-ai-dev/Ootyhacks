@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from canopy.api.main import app
 from canopy.ghost.cleaner import load_and_clean_ghost_data
+from canopy.ghost.occupancy import run_occupancy_analysis
+from canopy.ghost.optimizer import optimize_verification_sites
 from canopy.ghost.runner import run_ghost_population_pipeline
 
 
@@ -19,14 +21,16 @@ def test_ghost_cleaning_invariants_and_zero_leakage() -> None:
     assert aud["surveys_clean"] == 5760
     assert aud["detector_clean"] == 57600
     assert aud["unmatched_detector_keys"] == 0
-    assert aud["surveys_dead_zero_effort"] > 400
+    assert aud["raw_unmatched_detector_rows"] > 0
+    assert aud["raw_unmatched_detector_keys"] > 0
+    assert aud["surveys_dead_zero_effort"] == 443
     assert aud["detector_percent_scores_fixed"] > 200
     assert aud["detector_bool_strings_fixed"] > 200
     assert set(cleaned["cal_sites"]).isdisjoint(set(cleaned["blind_sites"]))
 
 
 def test_ghost_pipeline_cv_accuracy_and_milp_constraints() -> None:
-    res = run_ghost_population_pipeline(budget=30, min_per_region=2, n_bootstrap=4, persist_outputs=True)
+    res = run_ghost_population_pipeline(budget=30, min_per_region=2, n_bootstrap=4, persist_outputs=False)
     cv = res["cv_metrics"]
     naive = cv["naive_ever_detected"]
     hmm = cv["dynamic_hmm_royle_link"]
@@ -53,6 +57,40 @@ def test_ghost_pipeline_cv_accuracy_and_milp_constraints() -> None:
     cleaned = load_and_clean_ghost_data()
     selected_ids = {s["site_id"] for s in opt["selected_sites"]}
     assert selected_ids.isdisjoint(set(cleaned["cal_sites"]))
+
+    # Probability coherence on ALL BLIND rows
+    occ = run_occupancy_analysis(cleaned, n_bootstrap=4, n_folds=5)
+    blind_rows = occ["site_wave_df"][occ["site_wave_df"]["split"] == "BLIND"]
+    prob_sum = blind_rows["p_local_loss"] + blind_rows["p_local_gain"] + blind_rows["p_persist"]
+    assert (prob_sum <= 1.0001).all(), f"Probability coherence violated: max={prob_sum.max()}"
+
+    # Low budget baseline feasibility
+    low_opt = optimize_verification_sites(
+        occ["site_wave_df"],
+        cleaned["sites"],
+        cleaned["species"],
+        budget=10,
+        min_per_region=2,
+        blind_only=True,
+    )
+    assert low_opt["baselines"]["random"]["feasible_trials"] > 0
+    assert low_opt["total_cost"] <= 10
+
+    # All-zero weights fallback guard
+    zero_opt = optimize_verification_sites(
+        occ["site_wave_df"],
+        cleaned["sites"],
+        cleaned["species"],
+        budget=30,
+        min_per_region=2,
+        w_uncertainty=0.0,
+        w_local_loss=0.0,
+        w_bias_gap=0.0,
+        blind_only=True,
+    )
+    assert zero_opt["weights_warning"] is not None
+    assert zero_opt["sites_selected_count"] > 6
+    assert abs(zero_opt["weights"]["w_uncertainty"] - 0.333) <= 0.01
 
 
 def test_ghost_api_endpoints_offline() -> None:

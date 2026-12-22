@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD): **CANOPY-OS**
 **Project:** CANOPY-OS — Taxonomic-Backoff Multimodal Biodiversity Discovery & Ecological Intelligence Platform  
 **Event:** OOTY HACKS 2026 — The Summit Expedition (`Mission 02 — Beyond the Canopy`)  
-**Source Specification:** [PS2_1.pdf](file:///D:/Ootyhacks/Ootyhacks/docs/PS2_1.pdf)  
+**Source Specification:** [PS2_1.pdf](PS2_1.pdf)  
 **Version:** 3.0 (6-Agent Audited SOTA + Verified Live Endpoints — Locked Guaranteed-Winner Blueprint)  
 **Status:** Ready for Implementation  
 

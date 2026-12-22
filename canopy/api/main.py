@@ -59,8 +59,19 @@ app.include_router(core_router)
 app.include_router(mission_router)
 app.include_router(ghost_router)
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/media", StaticFiles(directory=str(DATA_DIR)), name="media")
+# Mount only safe static media subdirectories (never expose canopy.db, adaption_work/, midnight_drop/, or cache/batches/).
+SAFE_MEDIA_MOUNTS = (
+    ("/media/raw", DATA_DIR / "raw"),
+    ("/media/stress_test", DATA_DIR / "stress_test"),
+    ("/media/cache/spectrograms", DATA_DIR / "cache" / "spectrograms"),
+    ("/media/cache/annotated", DATA_DIR / "cache" / "annotated"),
+    ("/media/cache/dehazed", DATA_DIR / "cache" / "dehazed"),
+    ("/media/cache/uploads", DATA_DIR / "cache" / "uploads"),
+    ("/media/cache/renders", DATA_DIR / "cache" / "renders"),
+)
+for _mount_url, _mount_dir in SAFE_MEDIA_MOUNTS:
+    _mount_dir.mkdir(parents=True, exist_ok=True)
+    app.mount(_mount_url, StaticFiles(directory=str(_mount_dir)), name=_mount_url.strip("/").replace("/", "_"))
 
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 if FRONTEND_DIST.exists():

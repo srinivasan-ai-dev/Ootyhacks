@@ -24,18 +24,63 @@ const WEIGHT_META = [
   ["c_endemic_conflict", "Endemic / Threat", "#ef4444"],
 ] as const;
 
+const PURE_DISCOVERY_WEIGHTS = {
+  n_novel: 0.50,
+  r_cluster: 0.25,
+  q_purity: 0.15,
+  e_surprise: 0.05,
+  c_endemic_conflict: 0.05,
+};
+
+const CONSERVATION_WEIGHTS = {
+  n_novel: 0.15,
+  r_cluster: 0.10,
+  q_purity: 0.15,
+  e_surprise: 0.25,
+  c_endemic_conflict: 0.35,
+};
+
+const weightsEqual = (a: typeof DEFAULT_WEIGHTS, b: typeof DEFAULT_WEIGHTS) =>
+  Math.abs(a.n_novel - b.n_novel) < 1e-6 &&
+  Math.abs(a.r_cluster - b.r_cluster) < 1e-6 &&
+  Math.abs(a.q_purity - b.q_purity) < 1e-6 &&
+  Math.abs(a.e_surprise - b.e_surprise) < 1e-6 &&
+  Math.abs(a.c_endemic_conflict - b.c_endemic_conflict) < 1e-6;
+
 export function PriorityQueue({ onOpenObs }: Props) {
   const [items, setItems] = useState<ObservationSummary[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
   const [gateFilter, setGateFilter] = useState("");
   const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
 
+  const load = (filter = gateFilter) => {
+    setLoading(true);
+    setErr(null);
+    canopyApi
+      .getObservations({ gate_status: filter || undefined, limit: 150 })
+      .then((r) => {
+        setItems(r.items);
+        setTotalCount(r.total);
+      })
+      .catch((e) => setErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoading(false));
+  };
+
   useEffect(() => {
-    canopyApi.getObservations({ gate_status: gateFilter || undefined, limit: 150 })
-      .then((r) => setItems(r.items))
-      .catch(() => {});
+    load(gateFilter);
   }, [gateFilter]);
 
-  const sumW = Object.values(weights).reduce((a, b) => a + b, 0) || 1;
+  const rawSumW = Object.values(weights).reduce((a, b) => a + b, 0);
+  const sumW = rawSumW || 1;
+  const activePreset = weightsEqual(weights, PURE_DISCOVERY_WEIGHTS)
+    ? "DISCOVERY"
+    : weightsEqual(weights, CONSERVATION_WEIGHTS)
+      ? "CONSERVATION"
+      : weightsEqual(weights, DEFAULT_WEIGHTS)
+        ? "BALANCED"
+        : null;
 
   const rankedItems = useMemo(() => {
     return items
@@ -62,13 +107,49 @@ export function PriorityQueue({ onOpenObs }: Props) {
             <Sliders size={14} color="#10b981" /> Interactive Scientific Priority Weights (Live Re-Ranking)
           </span>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            <button type="button" className="btn" style={{ padding: "4px 9px", fontSize: 11 }} onClick={() => setWeights({ n_novel: 0.50, r_cluster: 0.25, q_purity: 0.15, e_surprise: 0.05, c_endemic_conflict: 0.05 })}>
+            <span className="pill mono" style={{ fontSize: 10.5 }}>
+              Showing {rankedItems.length} of {totalCount}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                padding: "4px 9px",
+                fontSize: 11,
+                borderColor: activePreset === "DISCOVERY" ? "var(--emerald)" : undefined,
+                background: activePreset === "DISCOVERY" ? "var(--emerald-dim)" : undefined,
+                color: activePreset === "DISCOVERY" ? "var(--emerald)" : undefined,
+              }}
+              onClick={() => setWeights(PURE_DISCOVERY_WEIGHTS)}
+            >
               Pure Discovery
             </button>
-            <button type="button" className="btn" style={{ padding: "4px 9px", fontSize: 11 }} onClick={() => setWeights({ n_novel: 0.15, r_cluster: 0.10, q_purity: 0.15, e_surprise: 0.25, c_endemic_conflict: 0.35 })}>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                padding: "4px 9px",
+                fontSize: 11,
+                borderColor: activePreset === "CONSERVATION" ? "var(--amber)" : undefined,
+                background: activePreset === "CONSERVATION" ? "var(--amber-dim)" : undefined,
+                color: activePreset === "CONSERVATION" ? "var(--amber)" : undefined,
+              }}
+              onClick={() => setWeights(CONSERVATION_WEIGHTS)}
+            >
               Conservation Alert
             </button>
-            <button type="button" className="btn" style={{ padding: "4px 9px", fontSize: 11 }} onClick={() => setWeights(DEFAULT_WEIGHTS)}>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                padding: "4px 9px",
+                fontSize: 11,
+                borderColor: activePreset === "BALANCED" ? "var(--cyan)" : undefined,
+                background: activePreset === "BALANCED" ? "var(--cyan-dim)" : undefined,
+                color: activePreset === "BALANCED" ? "var(--cyan)" : undefined,
+              }}
+              onClick={() => setWeights(DEFAULT_WEIGHTS)}
+            >
               <RotateCcw size={11} /> Reset
             </button>
             <select value={gateFilter} onChange={(e) => setGateFilter(e.target.value)} style={{ width: 200, padding: "5px 8px" }}>
@@ -80,6 +161,12 @@ export function PriorityQueue({ onOpenObs }: Props) {
             </select>
           </div>
         </div>
+
+        {rawSumW === 0 && (
+          <div className="pill threat" style={{ whiteSpace: "normal", borderRadius: 8 }}>
+            All priority weights sum to 0 — scores default to 0.0 until at least one slider is raised.
+          </div>
+        )}
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 10 }}>
           {WEIGHT_META.map(([key, label, color]) => (
@@ -102,6 +189,16 @@ export function PriorityQueue({ onOpenObs }: Props) {
       </div>
 
       <div className="panel" style={{ overflowX: "auto" }}>
+        {loading && items.length === 0 ? (
+          <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)" }}>Loading priority queue...</div>
+        ) : err ? (
+          <div style={{ padding: 24, textAlign: "center", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+            <div className="pill threat" style={{ whiteSpace: "normal" }}>Failed to load priority queue: {err}</div>
+            <button type="button" className="btn btn-primary" onClick={() => load(gateFilter)}>Retry</button>
+          </div>
+        ) : rankedItems.length === 0 ? (
+          <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)" }}>No observations match the selected filter.</div>
+        ) : (
         <table className="telemetry-table">
           <thead>
             <tr>
@@ -141,6 +238,7 @@ export function PriorityQueue({ onOpenObs }: Props) {
             ))}
           </tbody>
         </table>
+        )}
       </div>
     </div>
   );

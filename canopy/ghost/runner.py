@@ -33,7 +33,7 @@ def _write_markdown_report(payload: dict[str, Any]) -> None:
         "",
         f"- **Generated (UTC):** `{payload['generated_at']}`",
         f"- **Execution Mode:** `OFFLINE_FROZEN_CAL_TO_BLIND` (zero leakage: `CAL={aud['cal_sites_count']}`, `BLIND={aud['blind_sites_count']}`)",
-        f"- **Runtime:** `{payload['latency_ms']} ms` | **Bootstrap Ensemble:** `{payload['n_bootstrap']}` site-block draws",
+        f"- **Runtime:** `{payload['latency_ms']} ms` | **Bootstrap Ensemble:** `1 full-CAL fit + {payload['n_bootstrap'] - 1} site-block bootstrap draws`",
         "",
         "## 1. Multi-Source Data Cleaning & Forensic Audit",
         "| Dataset | Raw -> Clean | Key Fixes |",
@@ -41,7 +41,7 @@ def _write_markdown_report(payload: dict[str, Any]) -> None:
         f"| `sites.csv` | {aud['sites_raw']} -> {aud['sites_clean']} | Strict `CAL` ({aud['cal_sites_count']}) vs `BLIND` ({aud['blind_sites_count']}) partition |",
         f"| `habitat_by_wave.csv` | {aud['habitat_raw']} -> {aud['habitat_clean']} | {aud['habitat_dups_removed']} dups removed, {aud['habitat_case_fixed']} casing fixes, {aud['habitat_oob_clamped']} out-of-range `[0,1]` clamped, {aud['habitat_nulls_imputed']} nulls imputed |",
         f"| `surveys.csv` | {aud['surveys_raw']} -> {aud['surveys_clean']} | {aud['surveys_dups_removed']} dups removed, {aud['surveys_case_fixed']} casing fixes, {aud['surveys_dead_zero_effort']} dead sensors (`active_minutes=0` neutralized), {aud['surveys_oob_clamped']} OOB clamped, {aud['surveys_effort_clamped']} effort clamped |",
-        f"| `detector_outputs.csv` | {aud['detector_raw']} -> {aud['detector_clean']} | {aud['detector_dups_removed']} dups removed, {aud['detector_case_fixed']} casing fixes (prevented 591 orphan joins!), {aud['detector_bool_strings_fixed']} string booleans, {aud['detector_percent_scores_fixed']} `%` scores, {aud['detector_scores_clamped']} OOB scores, {aud['detector_neg_events_clamped']} negative counts clamped |",
+        f"| `detector_outputs.csv` | {aud['detector_raw']} -> {aud['detector_clean']} | {aud['detector_dups_removed']} dups removed, {aud['detector_case_fixed']} casing fixes (prevented {aud['raw_unmatched_detector_rows']} orphan row joins across {aud['raw_unmatched_detector_keys']} raw bad keys!), {aud['detector_bool_strings_fixed']} string booleans, {aud['detector_percent_scores_fixed']} `%` scores, {aud['detector_scores_clamped']} OOB scores, {aud['detector_neg_events_clamped']} negative counts clamped |",
         "",
         "## 2. Firmware Shift & Sampling-Bias Diagnosis (`CAL` Ground Truth)",
         f"- **Firmware F1:** TPR = `{fw['F1']['tpr']:.4f}`, **FPR = `{fw['F1']['fpr']:.4f}`** (`n={fw['F1']['count']}`)",
@@ -72,9 +72,9 @@ def _write_markdown_report(payload: dict[str, Any]) -> None:
     ])
     for rt in [r for r in payload["region_trends"] if r["scope"] == "BLIND"]:
         lines.append(
-            f"| **{rt['region']}** | `{rt['waves']['W0']['naive']:.3f} -> {rt['waves']['W3']['naive']:.3f}` | `{rt['naive_delta']:+.3f}` | "
-            f"`{rt['waves']['W0']['corrected']:.3f} -> {rt['waves']['W3']['corrected']:.3f}` | **`{rt['corrected_delta']:+.3f}`** | "
-            f"`{rt['bias_shift']:+.3f}` | `{rt['diagnosis']}` |"
+            f"| **{rt['region']}** | `{rt['waves']['W0']['naive']:.4f} -> {rt['waves']['W3']['naive']:.4f}` | `{rt['naive_delta']:+.4f}` | "
+            f"`{rt['waves']['W0']['corrected']:.4f} -> {rt['waves']['W3']['corrected']:.4f}` | **`{rt['corrected_delta']:+.4f}`** | "
+            f"`{rt['bias_shift']:+.4f}` | `{rt['diagnosis']}` |"
         )
 
     lines.extend([
@@ -138,6 +138,7 @@ def run_ghost_population_pipeline(
         "generated_at": now,
         "latency_ms": latency_ms,
         "n_bootstrap": occ["n_bootstrap"],
+        "bootstrap_draws": occ["bootstrap_draws"],
         "n_cv_folds": occ["n_cv_folds"],
         "cleaning_audit": cleaned["audit"],
         "firmware_shift": occ["firmware_shift"],

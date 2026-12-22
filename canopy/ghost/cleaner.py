@@ -43,6 +43,8 @@ class GhostCleaningAudit:
     detector_neg_events_clamped: int
     detector_missing_y_on_active: int
     unmatched_detector_keys: int
+    raw_unmatched_detector_rows: int
+    raw_unmatched_detector_keys: int
     cal_sites_count: int
     blind_sites_count: int
     ref_occupancy_rows: int
@@ -110,24 +112,35 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
         num = pd.to_numeric(hab[c], errors="coerce")
         hab_oob += int(((num < 0.0) | (num > 1.0)).sum())
         hab[c] = num.clip(0.0, 1.0)
+    # Count raw habitat nulls before duplicate collapsing
+    hab_nulls = int(hab[hab_covs].isna().sum().sum())
     # Collapse duplicate keys using median across non-null entries
     hab = hab.groupby(["site_id", "wave"], as_index=False)[hab_covs].median()
-    hab_nulls = int(hab[hab_covs].isna().sum().sum())
-    # Impute missing habitat values with site-mean then region-wave median
-    hab = hab.merge(sites[["site_id", "region", "elevation_m", "initial_canopy", "initial_isolation"]], on="site_id", how="left")
+    # Impute missing habitat values with same-site mean first, then CAL-only region-wave/global medians
+    hab = hab.merge(
+        sites[["site_id", "region", "split", "elevation_m", "initial_canopy", "initial_isolation"]],
+        on="site_id",
+        how="left",
+    )
     hab["wave_num"] = hab["wave"].str[1:].astype(int)
     for c in hab_covs:
         hab[f"{c}_missing"] = hab[c].isna().astype(int)
-        # Site interpolation first
+        # Site interpolation first (strictly within same site, zero cross-site leak)
         hab[c] = hab[c].fillna(hab.groupby("site_id")[c].transform("mean"))
-        # Region + wave median next
-        hab[c] = hab[c].fillna(hab.groupby(["region", "wave"])[c].transform("median"))
-        # Global fallback
-        hab[c] = hab[c].fillna(float(hab[c].median()))
+    cal_hab = hab[hab["split"] == "CAL"]
+    rw_idx = pd.MultiIndex.from_frame(hab[["region", "wave"]])
+    for c in hab_covs:
+        # Region + wave median from CAL rows only
+        rw_med = cal_hab.groupby(["region", "wave"])[c].median()
+        rw_fill = pd.Series(rw_idx.map(rw_med), index=hab.index, dtype=float)
+        hab[c] = hab[c].fillna(rw_fill)
+        # Global fallback from CAL rows only
+        hab[c] = hab[c].fillna(float(cal_hab[c].median()))
     hab = hab.sort_values(["site_id", "wave_num"]).reset_index(drop=True)
 
     # 4. Surveys
     surv_raw = pd.read_csv(root / "surveys.csv")
+    raw_valid_survey_ids = set(surv_raw["survey_id"].astype(str).unique())
     surv = surv_raw.copy()
     surv_case_fixed = 0
     for col, mode in (
@@ -146,12 +159,15 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
     surv_before = len(surv)
     surv = surv.drop_duplicates(subset=["survey_id"], keep="first").reset_index(drop=True)
     surv_dups = surv_before - len(surv)
+    surv = surv.merge(sites[["site_id", "split"]], on="site_id", how="left")
 
     surv["scheduled_minutes"] = pd.to_numeric(surv["scheduled_minutes"], errors="coerce").fillna(60.0)
     act_raw = pd.to_numeric(surv["active_minutes"], errors="coerce")
     eff_clamped = int(((act_raw < 0.0) | (act_raw > surv["scheduled_minutes"])).sum())
-    surv["active_minutes_missing"] = act_raw.isna().astype(int)
-    surv["active_minutes"] = act_raw.clip(lower=0.0)
+    # Treat negative active_minutes (e.g. -5.0 sentinel) as missing so detector-active surveys can be recovered
+    act_masked = act_raw.mask(act_raw < 0.0, np.nan)
+    surv["active_minutes_missing"] = act_masked.isna().astype(int)
+    surv["active_minutes"] = act_masked.clip(lower=0.0)
     surv["active_minutes"] = np.minimum(surv["active_minutes"], surv["scheduled_minutes"])
     # Remember: active_minutes == 0 is a DEAD sensor (no observation power, NOT a zero detection!)
     surv["is_dead_sensor"] = (surv["active_minutes"] == 0.0).astype(int)
@@ -164,10 +180,14 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
         surv[c] = num.clip(0.0, 1.0)
     surv_nulls = int(surv[surv_covs + ["active_minutes"]].isna().sum().sum())
 
+    # Strict CAL-only covariate imputation (no BLIND transductive leakage)
+    cal_surv = surv[surv["split"] == "CAL"]
+    wm_idx = pd.MultiIndex.from_frame(surv[["wave", "modality"]])
     for c in surv_covs:
         surv[f"{c}_missing"] = surv[c].isna().astype(int)
-        surv[c] = surv[c].fillna(surv.groupby(["wave", "modality"])[c].transform("median"))
-        surv[c] = surv[c].fillna(float(surv[c].median()))
+        wm_med = cal_surv.groupby(["wave", "modality"])[c].median()
+        wm_fill = pd.Series(wm_idx.map(wm_med), index=surv.index, dtype=float)
+        surv[c] = surv[c].fillna(wm_fill).fillna(float(cal_surv[c].median()))
 
     # Keep track of active_minutes NaN safely (we will inspect detector y to know if sensor was active)
     surv["wave_num"] = surv["wave"].str[1:].astype(int)
@@ -176,6 +196,10 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
 
     # 5. Detector Outputs
     det_raw = pd.read_csv(root / "detector_outputs.csv", low_memory=False)
+    raw_det_sid = det_raw["survey_id"].astype(str)
+    raw_unmatched_mask = ~raw_det_sid.isin(raw_valid_survey_ids)
+    raw_unmatched_detector_rows = int(raw_unmatched_mask.sum())
+    raw_unmatched_detector_keys = int(raw_det_sid[raw_unmatched_mask].nunique())
     det = det_raw.copy()
     det_case_fixed = int(
         (det["survey_id"].astype(str) != det["survey_id"].astype(str).str.strip().str.upper()).sum()
@@ -209,14 +233,18 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
     valid_survey_ids = set(surv["survey_id"].unique())
     unmatched = int((~det["survey_id"].isin(valid_survey_ids)).sum())
 
-    # If active_minutes was NaN but detector reported a valid y or score, impute from wave+modality active median (>0)
+    # If active_minutes was NaN (or masked negative) but detector reported a valid y,
+    # impute from CAL-only wave+modality active median (>0), falling back to CAL active global median
     surv_active_by_id = det.groupby("survey_id")["y"].apply(lambda s: s.notna().any())
     surv["has_detector_report"] = surv["survey_id"].map(surv_active_by_id).fillna(False)
-    act_med = surv[surv["active_minutes"] > 0].groupby(["wave", "modality"])["active_minutes"].median()
+    cal_active = surv[(surv["split"] == "CAL") & (surv["active_minutes"] > 0)]
+    act_med = cal_active.groupby(["wave", "modality"])["active_minutes"].median()
+    act_global_med = float(cal_active["active_minutes"].median())
     for idx in surv[surv["active_minutes"].isna()].index:
         if surv.at[idx, "has_detector_report"]:
             w, m = surv.at[idx, "wave"], surv.at[idx, "modality"]
-            fill_val = float(act_med.get((w, m), surv["active_minutes"].median()))
+            raw_fill = act_med.get((w, m))
+            fill_val = act_global_med if raw_fill is None or pd.isna(raw_fill) else float(raw_fill)
             surv.at[idx, "active_minutes"] = min(fill_val, float(surv.at[idx, "scheduled_minutes"]))
         else:
             surv.at[idx, "active_minutes"] = 0.0
@@ -254,6 +282,8 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
         detector_neg_events_clamped=neg_ev_clamped,
         detector_missing_y_on_active=missing_y_active,
         unmatched_detector_keys=unmatched,
+        raw_unmatched_detector_rows=raw_unmatched_detector_rows,
+        raw_unmatched_detector_keys=raw_unmatched_detector_keys,
         cal_sites_count=len(cal_sites),
         blind_sites_count=len(blind_sites),
         ref_occupancy_rows=len(ref),
@@ -265,8 +295,8 @@ def load_and_clean_ghost_data(data_dir: Path | None = None) -> dict[str, Any]:
     return {
         "sites": sites,
         "species": species,
-        "habitat": hab,
-        "surveys": surv,
+        "habitat": hab.drop(columns=["split"]),
+        "surveys": surv.drop(columns=["split"]),
         "detector": det[["survey_id", "species_id", "y", "score", "event_count_clean"]].rename(
             columns={"event_count_clean": "event_count"}
         ),

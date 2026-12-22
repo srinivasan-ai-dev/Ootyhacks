@@ -65,5 +65,7 @@ def api_ghost_optimize(req: GhostOptimizeRequest) -> dict[str, Any]:
             w_bias_gap=req.w_bias_gap,
             blind_only=req.blind_only,
         )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"MILP optimization failed: {exc}") from exc
+        raise HTTPException(status_code=500, detail=f"MILP optimization failed: {exc}") from exc

@@ -19,16 +19,28 @@ export function App() {
   const [selectedObsId, setSelectedObsId] = useState<string | null>(null);
   const [missionOpen, setMissionOpen] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [apiOffline, setApiOffline] = useState(false);
 
   useEffect(() => {
-    canopyApi.getHealth().then(setHealth).catch(() => {});
+    canopyApi
+      .getHealth()
+      .then((h) => {
+        setHealth(h);
+        setApiOffline(false);
+      })
+      .catch(() => {
+        setHealth(null);
+        setApiOffline(true);
+      });
   }, []);
 
   // Keyboard shortcuts: 1-6 switch tabs, M opens Mission Drawer, Esc closes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if (e.key === "Escape") {
         setMissionOpen(false);
         return;
@@ -98,12 +110,16 @@ export function App() {
         </nav>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          {health && (
+          {apiOffline ? (
+            <span className="pill threat mono" style={{ fontSize: 10.5 }} title="Backend API unreachable at /api/health">
+              <WifiOff size={11} /> API Offline
+            </span>
+          ) : health ? (
             <span className={`pill mono ${health.offline_mode ? "ambiguous" : "known"}`} style={{ fontSize: 10.5 }}>
               {health.offline_mode && <WifiOff size={11} />}
               {health.active_species_prototypes} Taxa · {health.observation_count} Obs
             </span>
-          )}
+          ) : null}
           <button type="button" className="mission-btn" onClick={() => setMissionOpen(true)} title="Open 12 AM Mission Drawer (Shortcut: M)">
             <Zap size={13} /> 12 AM Slot
           </button>
@@ -119,7 +135,7 @@ export function App() {
         {view === "PROVENANCE" && <ProvenanceEval />}
       </main>
 
-      <MissionPanelSlot open={missionOpen} onClose={() => setMissionOpen(false)} />
+      <MissionPanelSlot open={missionOpen} onClose={() => setMissionOpen(false)} frozenEvalMode={health?.frozen_eval_mode ?? null} />
     </div>
   );
 }

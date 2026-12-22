@@ -17,6 +17,21 @@
     },
     "imageomics/bioclip": {
       "present": true
+    },
+    "birdnet_labels.txt": {
+      "present": true,
+      "size_bytes": 259740,
+      "sha256": "b50b77b7c3dfe40cd637e8cccdca0173a0a4ddee8867b830ff3c1a566f477f16"
+    },
+    "birdnet_v24.onnx": {
+      "present": true,
+      "size_bytes": 66932288,
+      "sha256": "ea590fad3d9616195f465db8330882ff24bad8eb2b4a95b4ecc3a4c228aa364e"
+    },
+    "ssl_projector.pt": {
+      "present": true,
+      "size_bytes": 2497439,
+      "sha256": "59f470d09e200a5d83eef60fd9d534eb851862ec4e1388460f5dccc9d6d16168"
     }
   }
 }

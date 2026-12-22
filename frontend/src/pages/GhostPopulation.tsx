@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, BarChart3, CheckCircle2, RefreshCw, ShieldCheck, Sliders, Table2, Target, TrendingDown } from "lucide-react";
+import { canopyApi } from "../api/client";
 
 interface WavePoint {
   naive: number;
@@ -125,7 +126,20 @@ function RegionTrendChart({ trend }: { trend: RegionTrend }) {
   const padT = 22;
   const padB = 26;
   const xAt = (i: number) => padL + (i / 3) * (W - padL - padR);
-  const yAt = (v: number) => H - padB - ((v - 0.25) / 0.65) * (H - padT - padB);
+  const allVals = waves.flatMap((w) => [
+    trend.waves[w].naive,
+    trend.waves[w].corrected,
+    trend.waves[w].ci90_lo,
+    trend.waves[w].ci90_hi,
+  ]);
+  const rawMin = Math.min(...allVals);
+  const rawMax = Math.max(...allVals);
+  const yPad = Math.max(0.05, (rawMax - rawMin) * 0.14);
+  const yMin = Math.max(0, Math.floor((rawMin - yPad) * 20) / 20);
+  const yMax = Math.min(1, Math.ceil((rawMax + yPad) * 20) / 20);
+  const ySpan = Math.max(0.1, yMax - yMin);
+  const yAt = (v: number) => H - padB - ((v - yMin) / ySpan) * (H - padT - padB);
+  const yTicks = Array.from({ length: 5 }, (_, idx) => yMin + (ySpan * idx) / 4);
 
   const naivePts = waves.map((w, i) => `${xAt(i)},${yAt(trend.waves[w].naive)}`).join(" ");
   const corrPts = waves.map((w, i) => `${xAt(i)},${yAt(trend.waves[w].corrected)}`).join(" ");
@@ -142,7 +156,7 @@ function RegionTrendChart({ trend }: { trend: RegionTrend }) {
 
   return (
     <div
-      className={`card ${isMirage || isCrash ? "" : ""}`}
+      className="card"
       style={{
         display: "flex",
         flexDirection: "column",
@@ -170,8 +184,8 @@ function RegionTrendChart({ trend }: { trend: RegionTrend }) {
         style={{ width: "100%", height: "auto", overflow: "visible" }}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {[0.3, 0.45, 0.6, 0.75, 0.9].map((tick) => (
-          <g key={tick}>
+        {yTicks.map((tick) => (
+          <g key={tick.toFixed(4)}>
             <line x1={padL} y1={yAt(tick)} x2={W - padR} y2={yAt(tick)} stroke="rgba(148,163,184,0.14)" strokeWidth={1} />
             <text x={3} y={yAt(tick) + 3} fill="#6d8a98" fontSize="9" className="mono">{Math.round(tick * 100)}%</text>
           </g>
@@ -224,19 +238,23 @@ function RegionTrendChart({ trend }: { trend: RegionTrend }) {
 }
 
 function SpeciesDumbbellChart({ species }: { species: SpeciesTrend[] }) {
-  const minD = -0.45;
-  const maxD = 0.30;
-  const toPct = (v: number) => Math.max(0, Math.min(100, ((v - minD) / (maxD - minD)) * 100));
+  const deltas = species.flatMap((s) => [s.naive_delta, s.corrected_delta, 0]);
+  const rawMinD = Math.min(...deltas);
+  const rawMaxD = Math.max(...deltas);
+  const minD = Math.max(-1, Math.floor((rawMinD - 0.05) * 20) / 20);
+  const maxD = Math.min(1, Math.ceil((rawMaxD + 0.05) * 20) / 20);
+  const spanD = Math.max(0.1, maxD - minD);
+  const toPct = (v: number) => Math.max(0, Math.min(100, ((v - minD) / spanD) * 100));
   const zeroPct = toPct(0);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "155px 1fr 145px", gap: 12, fontSize: 10.5, color: "var(--text-subtle)", padding: "0 4px" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowX: "auto" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "155px minmax(180px, 1fr) minmax(220px, auto)", gap: 12, fontSize: 10.5, color: "var(--text-subtle)", padding: "0 4px", minWidth: 620 }}>
         <span>SPECIES / GUILD</span>
         <div style={{ display: "flex", justifyContent: "space-between" }} className="mono">
-          <span>-45pp (Collapse)</span>
+          <span>{Math.round(minD * 100)}pp</span>
           <span>0pp (Flat)</span>
-          <span>+30pp (Growth)</span>
+          <span>+{Math.round(maxD * 100)}pp</span>
         </div>
         <span style={{ textAlign: "right" }}>DIAGNOSIS</span>
       </div>
@@ -255,11 +273,12 @@ function SpeciesDumbbellChart({ species }: { species: SpeciesTrend[] }) {
             key={st.species_id}
             style={{
               display: "grid",
-              gridTemplateColumns: "155px 1fr 145px",
+              gridTemplateColumns: "155px minmax(180px, 1fr) minmax(220px, auto)",
               gap: 12,
               alignItems: "center",
               padding: "6px 8px",
               borderRadius: 8,
+              minWidth: 620,
               background: isGhost ? "rgba(239, 68, 68, 0.07)" : "var(--bg-card)",
               border: `1px solid ${isGhost ? "rgba(239, 68, 68, 0.35)" : "var(--border)"}`,
             }}
@@ -349,63 +368,68 @@ export function GhostPopulation() {
   const [wUnc, setWUnc] = useState(0.40);
   const [wLoss, setWLoss] = useState(0.35);
   const [wBias, setWBias] = useState(0.25);
+  const [solvedParams, setSolvedParams] = useState({ budget: 30, wUnc: 0.40, wLoss: 0.35, wBias: 0.25 });
 
   const loadSummary = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await fetch("/api/ghost/summary");
-      if (!r.ok) throw new Error(await r.text());
-      const j = (await r.json()) as GhostSummary;
+      const j = await canopyApi.getGhostSummary<GhostSummary>();
       setData(j);
       setOpt(j.optimization);
+      setBudget(j.optimization.budget);
+      setSolvedParams({ budget: j.optimization.budget, wUnc, wLoss, wBias });
     } catch (e) {
-      setErr(String(e));
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
 
   useEffect(() => {
-    loadSummary();
+    void loadSummary();
   }, []);
 
   const handleRerun = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await fetch("/api/ghost/run", { method: "POST" });
-      if (!r.ok) throw new Error(await r.text());
-      const j = (await r.json()) as GhostSummary;
+      const j = await canopyApi.runGhost<GhostSummary>();
       setData(j);
       setOpt(j.optimization);
+      setBudget(j.optimization.budget);
+      setSolvedParams({ budget: j.optimization.budget, wUnc, wLoss, wBias });
     } catch (e) {
-      setErr(String(e));
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
 
+  const milpWeightSum = wUnc + wLoss + wBias;
+  const milpDirty =
+    solvedParams.budget !== budget ||
+    Math.abs(solvedParams.wUnc - wUnc) > 1e-6 ||
+    Math.abs(solvedParams.wLoss - wLoss) > 1e-6 ||
+    Math.abs(solvedParams.wBias - wBias) > 1e-6;
+
   const handleOptimize = async () => {
+    if (milpWeightSum <= 0) return;
     setOptBusy(true);
     setErr(null);
     try {
-      const r = await fetch("/api/ghost/optimize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          budget,
-          min_per_region: 2,
-          w_uncertainty: wUnc,
-          w_local_loss: wLoss,
-          w_bias_gap: wBias,
-          blind_only: true,
-        }),
+      const res = await canopyApi.optimizeGhost<OptResult>({
+        budget,
+        min_per_region: opt?.min_per_region ?? 2,
+        w_uncertainty: wUnc,
+        w_local_loss: wLoss,
+        w_bias_gap: wBias,
+        blind_only: true,
       });
-      if (!r.ok) throw new Error(await r.text());
-      setOpt((await r.json()) as OptResult);
+      setOpt(res);
+      setSolvedParams({ budget, wUnc, wLoss, wBias });
     } catch (e) {
-      setErr(String(e));
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setOptBusy(false);
     }
@@ -413,18 +437,28 @@ export function GhostPopulation() {
 
   if (!data) {
     return (
-      <div className="panel" style={{ padding: 32, textAlign: "center" }}>
-        {err ? <div className="pill threat">{err}</div> : "Loading The Ghost Population bias-corrected occupancy engine..."}
+      <div className="panel" style={{ padding: 32, textAlign: "center", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+        {err ? (
+          <>
+            <div className="pill threat" style={{ whiteSpace: "normal" }}>{err}</div>
+            <button type="button" className="btn btn-primary" onClick={() => void loadSummary()}>Retry</button>
+          </>
+        ) : (
+          "Loading The Ghost Population bias-corrected occupancy engine..."
+        )}
       </div>
     );
   }
 
   const blindRegions = data.region_trends.filter((r) => r.scope === "BLIND");
+  const southBlind = blindRegions.find((r) => r.region === "SOUTH");
+  const southBiasPp = southBlind ? (southBlind.bias_shift * 100).toFixed(1) : null;
   const cvNaive = data.cv_metrics.naive_ever_detected;
   const cvHmm = data.cv_metrics.dynamic_hmm_royle_link;
   const aud = data.cleaning_audit;
   const fw1 = data.firmware_shift.F1;
   const fw2 = data.firmware_shift.F2;
+  const rawUnmatched = aud.raw_unmatched_detector_rows ?? aud.raw_unmatched_detector_keys;
   const costByReg = { CENTRAL: 0, NORTH: 0, SOUTH: 0 };
   for (const s of opt?.selected_sites || []) {
     if (s.region in costByReg) costByReg[s.region as keyof typeof costByReg] += s.audit_cost;
@@ -450,14 +484,15 @@ export function GhostPopulation() {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
             <span className="pill ambiguous mono" style={{ fontSize: 10 }}>12TH-HOUR BONUS · OFFLINE</span>
             <span className="pill known mono" style={{ fontSize: 10 }}>
-              <ShieldCheck size={11} /> CAL=60 → BLIND=60 · ZERO LEAKAGE
+              <ShieldCheck size={11} /> CAL={aud.cal_sites_count} → BLIND={aud.blind_sites_count} · ZERO LEAKAGE
             </span>
           </div>
           <h2 className="font-display" style={{ margin: "2px 0", fontSize: 20, fontWeight: 700 }}>
-            Firmware F2 surged false alarms {(fw2.fpr / Math.max(fw1.fpr, 1e-6)).toFixed(2)}× — creating a +15.7 pp mirage in SOUTH
+            Firmware F2 surged false alarms {(fw2.fpr / Math.max(fw1.fpr, 1e-6)).toFixed(2)}×
+            {southBiasPp !== null ? ` — creating a ${Number(southBiasPp) >= 0 ? "+" : ""}${southBiasPp} pp mirage in SOUTH` : ""}
           </h2>
           <p style={{ margin: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
-            Exact 16-state Dynamic Royle-Link HMM removes sensor-effort, noise, and firmware bias — exposing hidden collapses and optimizing 30 field-verification units.
+            Exact 16-state Dynamic Royle-Link HMM removes sensor-effort, noise, and firmware bias — exposing hidden collapses and optimizing {opt?.budget ?? budget} field-verification units.
           </p>
         </div>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={handleRerun}>
@@ -502,10 +537,10 @@ export function GhostPopulation() {
         <div className="panel">
           <div style={{ fontSize: 10.5, color: "var(--text-subtle)", fontWeight: 600 }}>EXACT MILP FIELD BUDGET</div>
           <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 4 }}>
-            <span className="kpi-value" style={{ color: "var(--amber)" }}>{opt?.total_cost ?? 0} / {opt?.budget ?? 30}</span>
+            <span className="kpi-value" style={{ color: "var(--amber)" }}>{opt?.total_cost ?? 0} / {opt?.budget ?? budget}</span>
           </div>
           <div className="mono" style={{ fontSize: 11, color: "var(--emerald)", marginTop: 2 }}>
-            {opt?.sites_selected_count ?? 0} BLIND sites · +{opt?.gain_vs_random_pct.toFixed(1)}% vs Random
+            {opt?.sites_selected_count ?? 0} BLIND sites · {opt?.gain_vs_random_pct != null ? `+${opt.gain_vs_random_pct.toFixed(1)}% vs Random` : "—"}
           </div>
         </div>
       </div>
@@ -573,38 +608,40 @@ export function GhostPopulation() {
         {spView === "CHART" ? (
           <SpeciesDumbbellChart species={data.species_trends} />
         ) : (
-          <table className="telemetry-table">
-            <thead>
-              <tr>
-                <th>Species</th>
-                <th>Guild</th>
-                <th>IUCN Wt</th>
-                <th>Naive Δ</th>
-                <th>True Δ</th>
-                <th>W3 Occ (90% CI)</th>
-                <th>Exp. Losses</th>
-                <th>Diagnosis</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.species_trends.map((st) => (
-                <tr key={st.species_id}>
-                  <td className="mono"><strong>{st.species_id}</strong></td>
-                  <td>{st.guild.replace(/_/g, " ")}</td>
-                  <td className="mono">{st.conservation_weight}</td>
-                  <td className="mono" style={{ color: st.naive_delta >= 0 ? "var(--amber)" : "var(--text-muted)" }}>
-                    {st.naive_delta >= 0 ? "+" : ""}{(st.naive_delta * 100).toFixed(1)} pp
-                  </td>
-                  <td className="mono" style={{ fontWeight: 700, color: st.corrected_delta <= -0.08 ? "var(--crimson)" : st.corrected_delta >= 0.08 ? "var(--emerald)" : undefined }}>
-                    {st.corrected_delta >= 0 ? "+" : ""}{(st.corrected_delta * 100).toFixed(1)} pp
-                  </td>
-                  <td className="mono">{(st.w3_corrected * 100).toFixed(1)}% [{(st.w3_ci90_lo * 100).toFixed(0)}–{(st.w3_ci90_hi * 100).toFixed(0)}%]</td>
-                  <td className="mono">{st.expected_blind_losses.toFixed(1)}</td>
-                  <td><span className={`pill mono ${DIAG_CLASS[st.diagnosis] || ""}`} style={{ fontSize: 10 }}>{st.diagnosis}</span></td>
+          <div style={{ overflowX: "auto" }}>
+            <table className="telemetry-table">
+              <thead>
+                <tr>
+                  <th>Species</th>
+                  <th>Guild</th>
+                  <th>IUCN Wt</th>
+                  <th>Naive Δ</th>
+                  <th>True Δ</th>
+                  <th>W3 Occ (90% CI)</th>
+                  <th>Exp. Losses</th>
+                  <th>Diagnosis</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.species_trends.map((st) => (
+                  <tr key={st.species_id}>
+                    <td className="mono"><strong>{st.species_id}</strong></td>
+                    <td>{st.guild.replace(/_/g, " ")}</td>
+                    <td className="mono">{st.conservation_weight}</td>
+                    <td className="mono" style={{ color: st.naive_delta >= 0 ? "var(--amber)" : "var(--text-muted)" }}>
+                      {st.naive_delta >= 0 ? "+" : ""}{(st.naive_delta * 100).toFixed(1)} pp
+                    </td>
+                    <td className="mono" style={{ fontWeight: 700, color: st.corrected_delta <= -0.08 ? "var(--crimson)" : st.corrected_delta >= 0.08 ? "var(--emerald)" : undefined }}>
+                      {st.corrected_delta >= 0 ? "+" : ""}{(st.corrected_delta * 100).toFixed(1)} pp
+                    </td>
+                    <td className="mono">{(st.w3_corrected * 100).toFixed(1)}% [{(st.w3_ci90_lo * 100).toFixed(0)}–{(st.w3_ci90_hi * 100).toFixed(0)}%]</td>
+                    <td className="mono">{st.expected_blind_losses.toFixed(1)}</td>
+                    <td><span className={`pill mono ${DIAG_CLASS[st.diagnosis] || ""}`} style={{ fontSize: 10 }}>{st.diagnosis}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
@@ -615,8 +652,8 @@ export function GhostPopulation() {
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Target size={15} color="#06b6d4" /> Exact 0-1 MILP Field-Verification Selector (scipy.optimize.milp)
             </span>
-            <span className="pill known mono">
-              <Sliders size={11} /> {opt.region_counts.CENTRAL}C · {opt.region_counts.NORTH}N · {opt.region_counts.SOUTH}S (≥2 ✓)
+            <span className={`pill mono ${opt.constraints_verified ? "known" : "threat"}`}>
+              <Sliders size={11} /> {opt.region_counts.CENTRAL}C · {opt.region_counts.NORTH}N · {opt.region_counts.SOUTH}S (≥{opt.min_per_region} {opt.constraints_verified ? "✓" : "✗"})
             </span>
           </h3>
 
@@ -624,7 +661,9 @@ export function GhostPopulation() {
           <div className="card">
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 6 }}>
               <span>Budget Allocation: <strong className="mono">{opt.total_cost} / {opt.budget}</strong> units across <strong>{opt.sites_selected_count} BLIND sites</strong></span>
-              <span className="mono" style={{ color: "var(--emerald)" }}>+{opt.gain_vs_random_pct.toFixed(1)}% VoI vs Random</span>
+              <span className="mono" style={{ color: "var(--emerald)" }}>
+                {opt.gain_vs_random_pct != null ? `+${opt.gain_vs_random_pct.toFixed(1)}% VoI vs Random` : "—"}
+              </span>
             </div>
             <div style={{ display: "flex", height: 14, borderRadius: 999, overflow: "hidden", background: "var(--bg-root)", border: "1px solid var(--border)" }}>
               {(["CENTRAL", "NORTH", "SOUTH"] as const).map((reg) => {
@@ -665,12 +704,23 @@ export function GhostPopulation() {
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}><span>Bias Gap</span><span className="mono">{wBias.toFixed(2)}</span></div>
               <input type="range" min={0} max={1} step={0.05} value={wBias} onChange={(e) => setWBias(Number(e.target.value))} />
             </div>
-            <button type="button" className="btn btn-primary" disabled={optBusy} onClick={handleOptimize}>
+            <button type="button" className="btn btn-primary" disabled={optBusy || milpWeightSum <= 0} onClick={handleOptimize}>
               {optBusy ? "Solving..." : "Solve MILP"}
             </button>
           </div>
 
-          <div style={{ maxHeight: 340, overflowY: "auto" }}>
+          {milpWeightSum <= 0 && (
+            <div className="pill threat" style={{ whiteSpace: "normal", borderRadius: 8 }}>
+              All three objective weights sum to 0 — increase at least one slider before solving.
+            </div>
+          )}
+          {milpWeightSum > 0 && milpDirty && (
+            <div className="pill ambiguous mono" style={{ fontSize: 10.5, width: "fit-content" }}>
+              Params changed — click Solve MILP to recompute
+            </div>
+          )}
+
+          <div style={{ maxHeight: 340, overflow: "auto" }}>
             <table className="telemetry-table">
               <thead>
                 <tr>
@@ -716,7 +766,7 @@ export function GhostPopulation() {
 
       {/* CV Ablation + Cleaning Audit */}
       <div className="grid-2">
-        <div className="panel">
+        <div className="panel" style={{ overflowX: "auto" }}>
           <h3 className="panel-title">5-Fold Site-Grouped CV Ablation (CAL Only)</h3>
           <table className="telemetry-table">
             <thead>
@@ -725,6 +775,7 @@ export function GhostPopulation() {
                 <th>Brier ↓</th>
                 <th>LogLoss ↓</th>
                 <th>AUC ↑</th>
+                <th>ECE ↓</th>
                 <th>Loss AUC ↑</th>
                 <th>Sp. MAE ↓</th>
               </tr>
@@ -746,6 +797,7 @@ export function GhostPopulation() {
                     <td className="mono">{m.brier.toFixed(4)}</td>
                     <td className="mono">{m.log_loss.toFixed(4)}</td>
                     <td className="mono">{m.roc_auc.toFixed(4)}</td>
+                    <td className="mono">{m.ece != null ? m.ece.toFixed(4) : "—"}</td>
                     <td className="mono">{m.local_loss_auc.toFixed(4)}</td>
                     <td className="mono">{m.species_wave_mae.toFixed(4)}</td>
                   </tr>
@@ -792,7 +844,8 @@ export function GhostPopulation() {
             </div>
           </div>
           <div style={{ marginTop: 10, fontSize: 11.5, color: "var(--emerald)" }}>
-            <CheckCircle2 size={13} style={{ verticalAlign: "middle" }} /> Zero unmatched detector keys ({aud.unmatched_detector_keys}) after canonicalizing <code className="mono">survey_id</code> (rescued 591 orphan joins).
+            <CheckCircle2 size={13} style={{ verticalAlign: "middle" }} /> Unmatched detector keys after canonicalizing <code className="mono">survey_id</code>: <strong className="mono">{aud.unmatched_detector_keys}</strong>
+            {rawUnmatched != null ? ` (raw unmatched: ${rawUnmatched})` : ""}.
           </div>
         </div>
       </div>

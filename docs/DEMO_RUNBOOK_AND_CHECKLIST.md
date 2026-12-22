@@ -1,6 +1,6 @@
 # CANOPY-OS Demo Runbook & Pre-Submission Checklist
 
-## 1. Local Startup (Works 100% Offline After Setup)
+## 1. Local Startup (100% Offline After Setup)
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn canopy.api.main:app --host 127.0.0.1 --port 8000
 # Opens integrated FastAPI + React UI directly at http://127.0.0.1:8000
@@ -10,20 +10,25 @@
 1. Toggle Wi-Fi off or set `CANOPY_OFFLINE_MODE=1`.
 2. Verify `GET /api/health` returns `status: "OK"` with cached `BioCLIP`, `YAMNet ONNX`, and SQLite DB ready.
 3. Verify `GET /api/observations/{id}/dossier` falls back cleanly to `OFFLINE_DETERMINISTIC`.
+4. Verify zero external CDN/font requests fail in browser DevTools Network tab.
 
-## 3. 3-Minute Live Judge Demo Script (16:9 Screen)
-1. **View 1 — Live Triage (60s):**
-   - Click **"Overlapping Frog + Bird Call"** -> show Log-Mel vs **PCEN Denoised** toggle and clickable `[t, f]` event boxes isolating both bands simultaneously.
-   - Click **"Misty Camera + Crisp Call"** -> drag **CLAHE Dehazed Slider** and inspect **Evidence Tug-of-War** showing `alpha_v` downweighted while audio preserves accuracy.
-   - Click **"Unknown Amphibian Backoff"** -> emphasize CANOPY-OS refuses to force a known label and climbs acoustic/Tree-of-Life anchors (`Anura Nocturnal Amphibian Guild`).
-   - Click **"Wind & Rain Noise Decoy"** -> rejected cleanly as `NOISE_ARTEFACT`.
-2. **View 2 — Uncharted Clusters (35s):**
-   - Inspect Canvas UMAP scatter separating `BIOLOGICAL_CANDIDATE` (`U-01`) vs `ENV_ARTEFACT` (`A-01`) + cross-modal `±30 min` site links.
-3. **View 3 & 4 — Ecological Trends & Priority Queue (35s):**
-   - Adjust the **5 Interactive Priority Weight Sliders** live to show transparent scientific triage.
-4. **View 5 & 12 AM Slot (50s):**
-   - Open **Provenance & Eval** -> show Adaption `score_before -> score_after` receipts + non-leaky held-out benchmark.
-   - Open **12 AM Mission Slot** -> submit a question or drop file showing `Frozen Eval Mode` checksum lock.
+## 3. 3-Minute Live Judge Demo Script (16:9 Screen — Exact Keyboard Shortcuts)
+1. **`1` Live Triage (60s):**
+   - Click **"Overlapping Frog + Bird Call"** -> toggle Log-Mel vs **PCEN Denoised** and click `[t, f]` event boxes isolating distinct frequency bands.
+   - Click **"Misty Camera + Crisp Call"** -> drag **CLAHE Dehazed Slider** directly across the photo and inspect **Evidence Tug-of-War** showing `alpha_v ≈ 0.10` downweighted while audio preserves accuracy (`alpha_a = 1.00`).
+   - Click **"Unknown Amphibian Backoff"** -> emphasize CANOPY-OS refuses to force a known label and backs off cleanly to `Anura Nocturnal Amphibian Guild`.
+   - Click **"Wind & Rain Noise Decoy"** -> rejected cleanly as `NOISE_ARTEFACT` (muted slate OOD bar).
+2. **`2` Ghost Population — 12th-Hour Bonus (60s):**
+   - Show the **Firmware F2 false-positive surge (`2.28x` FPR)** on `CAL` and the **5-fold CV ablation** (`Dynamic Royle-Link HMM` vs `Naive Ever-Detected`).
+   - Highlight the **`SOUTH` regional mirage** (`naive +11.5 pp` vs true HMM decline) and species-level ghost declines (`SP01`, `SP03`, `SP07`, `SP05`).
+   - Adjust the **MILP verification budget / weights** and click **Solve MILP** to watch exact `0-1 ILP` site allocation update live (`BLIND_ONLY`, `>=2` sites per region).
+3. **`3` Clusters (25s):**
+   - Inspect the **Dual-Manifold Audio/Vision Canvas** (4 `BIOLOGICAL_CANDIDATE` clusters: `U-01..U-04`), scroll to zoom, drag to pan, and click a dot to inspect in Live Triage.
+4. **`4` Trends & `5` Priority (20s):**
+   - Show site telemetry + diel heatmap (`4` Trends), then adjust the **interactive priority weight sliders** live (`5` Priority).
+5. **`6` Eval & AI + `M` 12 AM Slot (25s):**
+   - Open **Eval & AI** -> show Adaption AI receipts (`8.0 -> 8.7`, `69.7%` win rate), honest transparency disclosures, and live leakage audit status.
+   - Press **`M`** to open **12 AM Slot** -> submit a question or upload a drop file to display structured Q&A/gate results without modifying frozen weights.
 
 ## 4. 12:00 AM Drop Command
 ```powershell
@@ -34,4 +39,3 @@
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.package_submission
 ```
-

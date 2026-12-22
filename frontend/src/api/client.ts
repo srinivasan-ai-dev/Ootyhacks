@@ -14,7 +14,32 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
     const txt = await res.text();
-    throw new Error(`HTTP ${res.status}: ${txt}`);
+    let msg = txt;
+    try {
+      const parsed = JSON.parse(txt) as { detail?: unknown; message?: unknown; error?: unknown };
+      const detail = parsed.detail ?? parsed.message ?? parsed.error;
+      if (typeof detail === "string" && detail.trim()) {
+        msg = detail;
+      } else if (Array.isArray(detail) && detail.length > 0) {
+        msg = detail
+          .map((item) => {
+            if (typeof item === "string") return item;
+            if (item && typeof item === "object" && "msg" in item) {
+              const loc = "loc" in item && Array.isArray((item as { loc?: unknown }).loc)
+                ? `${((item as { loc: unknown[] }).loc).join(".")}: `
+                : "";
+              return `${loc}${String((item as { msg: unknown }).msg)}`;
+            }
+            return JSON.stringify(item);
+          })
+          .join("; ");
+      } else if (detail != null) {
+        msg = String(detail);
+      }
+    } catch {
+      // keep raw text fallback
+    }
+    throw new Error(`HTTP ${res.status}: ${msg || res.statusText}`);
   }
   return (await res.json()) as T;
 }
@@ -72,6 +97,22 @@ export const canopyApi = {
   getMissionTasks: () => reqJson<{ total: number; items: MissionTaskSummary[] }>("/api/mission/tasks"),
   registerPrototype: (payload: Record<string, unknown>) =>
     reqJson<Record<string, unknown>>("/api/admin/register_prototype", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  getGhostSummary: <T = Record<string, unknown>>() => reqJson<T>("/api/ghost/summary"),
+  runGhost: <T = Record<string, unknown>>() =>
+    reqJson<T>("/api/ghost/run", { method: "POST" }),
+  optimizeGhost: <T = Record<string, unknown>>(payload: {
+    budget: number;
+    min_per_region: number;
+    w_uncertainty: number;
+    w_local_loss: number;
+    w_bias_gap: number;
+    blind_only: boolean;
+  }) =>
+    reqJson<T>("/api/ghost/optimize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

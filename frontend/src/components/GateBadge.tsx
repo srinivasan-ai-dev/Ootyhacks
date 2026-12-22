@@ -19,7 +19,15 @@ export function GateBadge({
     <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
       <span className={`pill ${cfg.cls}`}>{cfg.text}</span>
       {substatus && substatus !== "NONE" && (
-        <span className={`pill ${substatus === "ANTHROPOGENIC_THREAT" ? "threat" : "ambiguous"}`}>
+        <span
+          className={`pill ${
+            substatus === "ANTHROPOGENIC_THREAT"
+              ? "threat"
+              : substatus === "CLEAN_CO_OCCURRENCE"
+                ? "known"
+                : "ambiguous"
+          }`}
+        >
           {substatus.replaceAll("_", " ")}
         </span>
       )}

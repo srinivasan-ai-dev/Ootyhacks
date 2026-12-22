@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileAudio, Play, ShieldAlert, Sparkles, Upload } from "lucide-react";
 import { canopyApi } from "../api/client";
 import { ClaheDehazeViewer } from "../components/ClaheDehazeViewer";
@@ -9,55 +9,88 @@ import type { DemoScenarioMeta, DetectionResponse } from "../types/canopy";
 
 interface Props {
   selectedObsId: string | null;
-  onSelectObs: (obsId: string) => void;
+  onSelectObs: (obsId: string | null) => void;
 }
 
-export function LiveTriage({ selectedObsId }: Props) {
+const SITE_PRESETS: Record<string, { label: string; elevation_m: number; habitat: string }> = {
+  NILGIRI_S01: { label: "S01 · Mukurthi 2250m", elevation_m: 2250, habitat: "Shola Montane Forest" },
+  NILGIRI_S02: { label: "S02 · Bhavani 2080m", elevation_m: 2080, habitat: "Shola Montane Grassland" },
+  NILGIRI_S03: { label: "S03 · Avalanche 1960m", elevation_m: 1960, habitat: "Upper Montane Cloud Forest" },
+  NILGIRI_S04: { label: "S04 · Coonoor 1480m", elevation_m: 1480, habitat: "Subtropical Evergreen Edge" },
+  NILGIRI_S05: { label: "S05 · Mudumalai 920m", elevation_m: 920, habitat: "Moist Deciduous Forest" },
+  NILGIRI_S06: { label: "S06 · Moyar 580m", elevation_m: 580, habitat: "Dry Deciduous Scrub" },
+};
+
+export function LiveTriage({ selectedObsId, onSelectObs }: Props) {
   const [scenarios, setScenarios] = useState<DemoScenarioMeta[]>([]);
+  const [scenarioErr, setScenarioErr] = useState<string | null>(null);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [det, setDet] = useState<DetectionResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const reqSeqRef = useRef(0);
 
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [siteId, setSiteId] = useState("NILGIRI_S01");
-  const [elevation, setElevation] = useState("2150");
-  const [habitat, setHabitat] = useState("Shola Montane Forest");
+  const [elevation, setElevation] = useState(String(SITE_PRESETS.NILGIRI_S01.elevation_m));
+  const [habitat, setHabitat] = useState(SITE_PRESETS.NILGIRI_S01.habitat);
 
   useEffect(() => {
-    canopyApi.getDemoScenarios().then((list) => {
-      setScenarios(list);
-      if (!selectedObsId && list.length > 0) {
-        runDemo(list[0].scenario_id);
-      }
-    }).catch(() => {});
+    canopyApi
+      .getDemoScenarios()
+      .then((list) => {
+        setScenarioErr(null);
+        setScenarios(list);
+        if (!selectedObsId && list.length > 0) {
+          void runDemo(list[0].scenario_id);
+        }
+      })
+      .catch((e) => {
+        setScenarioErr(e instanceof Error ? e.message : String(e));
+      });
   }, []);
 
   useEffect(() => {
     if (selectedObsId) {
+      const seq = ++reqSeqRef.current;
       setLoading(true);
       setErr(null);
       setActiveScenarioId(null);
-      canopyApi.getObservation(selectedObsId)
-        .then(setDet)
-        .catch((e) => setErr(String(e)))
-        .finally(() => setLoading(false));
+      canopyApi
+        .getObservation(selectedObsId)
+        .then((res) => {
+          if (reqSeqRef.current === seq) setDet(res);
+        })
+        .catch((e) => {
+          if (reqSeqRef.current === seq) setErr(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (reqSeqRef.current === seq) setLoading(false);
+        });
     }
   }, [selectedObsId]);
 
   const runDemo = async (scenarioId: string) => {
+    const seq = ++reqSeqRef.current;
+    onSelectObs(null);
     setLoading(true);
     setErr(null);
     setActiveScenarioId(scenarioId);
     try {
       const res = await canopyApi.runDemoScenario(scenarioId);
-      setDet(res);
+      if (reqSeqRef.current === seq) {
+        setDet(res);
+      }
     } catch (e) {
-      setErr(String(e));
+      if (reqSeqRef.current === seq) {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
@@ -66,6 +99,8 @@ export function LiveTriage({ selectedObsId }: Props) {
       setErr("Attach an audio clip, camera-trap photo, or both.");
       return;
     }
+    const seq = ++reqSeqRef.current;
+    onSelectObs(null);
     setLoading(true);
     setErr(null);
     setActiveScenarioId(null);
@@ -73,22 +108,29 @@ export function LiveTriage({ selectedObsId }: Props) {
       const fd = new FormData();
       if (audioFile) fd.append("audio", audioFile);
       if (imageFile) fd.append("image", imageFile);
+      const parsedElev = elevation.trim() === "" ? 1800 : Number(elevation);
       fd.append(
         "metadata_json",
         JSON.stringify({
           site_id: siteId,
-          elevation_m: Number(elevation) || 1800,
+          elevation_m: Number.isFinite(parsedElev) ? parsedElev : 1800,
           habitat,
           captured_at: new Date().toISOString(),
         })
       );
       const res = await canopyApi.analyzeMedia(fd);
-      setDet(res);
-      setUploadOpen(false);
+      if (reqSeqRef.current === seq) {
+        setDet(res);
+        setUploadOpen(false);
+      }
     } catch (e) {
-      setErr(String(e));
+      if (reqSeqRef.current === seq) {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
@@ -135,45 +177,63 @@ export function LiveTriage({ selectedObsId }: Props) {
           </button>
         </div>
 
+        {scenarioErr && (
+          <div className="pill threat" style={{ whiteSpace: "normal", borderRadius: 8, padding: "6px 10px" }}>
+            Failed to load demo playlist: {scenarioErr}
+          </div>
+        )}
+
         {activeScenario && (
-          <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+          <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8, flexWrap: "wrap", gap: 6 }}>
             <span>{activeScenario.short_description}</span>
             <span className="mono" style={{ color: "var(--text-subtle)" }}>Expected: {activeScenario.expected_gate}</span>
           </div>
         )}
 
         {uploadOpen && (
-          <div className="card" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 160px 110px 160px auto", gap: 10, alignItems: "end" }}>
-            <div>
-              <label>Wildlife Audio (.wav/.mp3/.flac/.m4a)</label>
-              <input type="file" accept="audio/*" onChange={(e) => setAudioFile(e.target.files?.[0] || null)} />
+          <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+              <div>
+                <label>Wildlife Audio (.wav/.mp3/.flac/.m4a)</label>
+                <input type="file" accept="audio/*" onChange={(e) => setAudioFile(e.target.files?.[0] || null)} />
+              </div>
+              <div>
+                <label>Camera-Trap Image (.jpg/.png/.webp)</label>
+                <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} />
+              </div>
             </div>
-            <div>
-              <label>Camera-Trap Image (.jpg/.png/.webp)</label>
-              <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} />
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, alignItems: "end" }}>
+              <div>
+                <label>Sensor Site</label>
+                <select
+                  value={siteId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSiteId(nextId);
+                    const preset = SITE_PRESETS[nextId];
+                    if (preset) {
+                      setElevation(String(preset.elevation_m));
+                      setHabitat(preset.habitat);
+                    }
+                  }}
+                >
+                  {Object.entries(SITE_PRESETS).map(([id, meta]) => (
+                    <option key={id} value={id}>{meta.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label>Elev (m)</label>
+                <input type="number" value={elevation} onChange={(e) => setElevation(e.target.value)} />
+              </div>
+              <div>
+                <label>Habitat Zone</label>
+                <input value={habitat} onChange={(e) => setHabitat(e.target.value)} />
+              </div>
+              <button type="button" className="btn btn-primary" disabled={loading} onClick={handleAnalyze}>
+                {loading ? "Running..." : "Analyze"}
+              </button>
             </div>
-            <div>
-              <label>Sensor Site</label>
-              <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-                <option value="NILGIRI_S01">S01 · Mukurthi 2250m</option>
-                <option value="NILGIRI_S02">S02 · Bhavani 2080m</option>
-                <option value="NILGIRI_S03">S03 · Avalanche 1960m</option>
-                <option value="NILGIRI_S04">S04 · Coonoor 1480m</option>
-                <option value="NILGIRI_S05">S05 · Mudumalai 920m</option>
-                <option value="NILGIRI_S06">S06 · Moyar 580m</option>
-              </select>
-            </div>
-            <div>
-              <label>Elev (m)</label>
-              <input type="number" value={elevation} onChange={(e) => setElevation(e.target.value)} />
-            </div>
-            <div>
-              <label>Habitat Zone</label>
-              <input value={habitat} onChange={(e) => setHabitat(e.target.value)} />
-            </div>
-            <button type="button" className="btn btn-primary" disabled={loading} onClick={handleAnalyze}>
-              {loading ? "Running..." : "Analyze"}
-            </button>
           </div>
         )}
       </div>
@@ -231,7 +291,7 @@ export function LiveTriage({ selectedObsId }: Props) {
               <div className="font-display" style={{ marginTop: 8, fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>
                 {det.predicted_common_name || det.predicted_taxon || det.taxonomic_backoff_label || "Rejected / Unclassified Signal"}
               </div>
-              {det.predicted_taxon && (
+              {det.predicted_taxon && det.predicted_common_name !== det.predicted_taxon && (
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontStyle: "italic", marginTop: 2 }}>
                   {det.predicted_taxon}
                 </div>
@@ -262,14 +322,35 @@ export function LiveTriage({ selectedObsId }: Props) {
                     style={{
                       width: `${oodRatio}%`,
                       height: "100%",
-                      background: det.ood_distance > d95 ? "var(--cyan)" : "var(--emerald)",
+                      background:
+                        det.gate_status === "NOISE_ARTEFACT"
+                          ? "#64748b"
+                          : det.ood_distance > d95
+                            ? "var(--cyan)"
+                            : "var(--emerald)",
                       transition: "width 240ms ease",
                     }}
                   />
                   <div title="d95 Open-Set Threshold" style={{ position: "absolute", top: 0, bottom: 0, left: `${d95MarkerPct}%`, width: 2, background: "#f59e0b" }} />
                 </div>
-                <div className="mono" style={{ fontSize: 9.5, color: det.ood_distance > d95 ? "var(--cyan)" : "var(--emerald)", marginTop: 3 }}>
-                  {det.ood_distance > d95 ? "Outside d95 envelope" : "Inside known envelope"}
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 9.5,
+                    color:
+                      det.gate_status === "NOISE_ARTEFACT"
+                        ? "var(--text-muted)"
+                        : det.ood_distance > d95
+                          ? "var(--cyan)"
+                          : "var(--emerald)",
+                    marginTop: 3,
+                  }}
+                >
+                  {det.gate_status === "NOISE_ARTEFACT"
+                    ? "Filtered as abiotic noise"
+                    : det.ood_distance > d95
+                      ? "Outside d95 envelope"
+                      : "Inside known envelope"}
                 </div>
               </div>
             </div>

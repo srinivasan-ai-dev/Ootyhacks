@@ -476,9 +476,13 @@ def run_occupancy_analysis(
     rng = np.random.default_rng(2026)
     boot_p_occ: list[np.ndarray] = []
     boot_p_loss: list[np.ndarray] = []
+    boot_p_gain: list[np.ndarray] = []
+    boot_p_persist: list[np.ndarray] = []
     blind_base = blind_base.sort_values(["site_id", "species_id", "wave_num"]).reset_index(drop=True)
     boot_p_occ.append(blind_base["p_occ"].to_numpy(dtype=float))
     boot_p_loss.append(blind_base["p_local_loss"].to_numpy(dtype=float))
+    boot_p_gain.append(blind_base["p_local_gain"].to_numpy(dtype=float))
+    boot_p_persist.append(blind_base["p_persist"].to_numpy(dtype=float))
     for _ in range(max(0, n_bootstrap)):
         sampled_sites = set(rng.choice(cal_sites_arr, size=len(cal_sites_arr), replace=True).tolist())
         if len(sampled_sites) < 20:
@@ -488,14 +492,20 @@ def run_occupancy_analysis(
         b_df = b_df.sort_values(["site_id", "species_id", "wave_num"]).reset_index(drop=True)
         boot_p_occ.append(b_df["p_occ"].to_numpy(dtype=float))
         boot_p_loss.append(b_df["p_local_loss"].to_numpy(dtype=float))
+        boot_p_gain.append(b_df["p_local_gain"].to_numpy(dtype=float))
+        boot_p_persist.append(b_df["p_persist"].to_numpy(dtype=float))
 
     b_mat = np.stack(boot_p_occ, axis=0)
     bl_mat = np.stack(boot_p_loss, axis=0)
+    bg_mat = np.stack(boot_p_gain, axis=0)
+    bp_mat = np.stack(boot_p_persist, axis=0)
     blind_base["p_occ_mean"] = np.mean(b_mat, axis=0)
     blind_base["p_occ_std"] = np.std(b_mat, axis=0)
     blind_base["p_occ_ci90_lo"] = np.quantile(b_mat, 0.05, axis=0)
     blind_base["p_occ_ci90_hi"] = np.quantile(b_mat, 0.95, axis=0)
     blind_base["p_local_loss"] = np.mean(bl_mat, axis=0)
+    blind_base["p_local_gain"] = np.mean(bg_mat, axis=0)
+    blind_base["p_persist"] = np.mean(bp_mat, axis=0)
 
     # CAL uses strictly OUT-OF-FOLD predictions (zero in-sample optimism!)
     oof_cal_df = oof_cal_df.sort_values(["site_id", "species_id", "wave_num"]).reset_index(drop=True)
@@ -601,7 +611,6 @@ def run_occupancy_analysis(
             expected_losses=("p_local_loss", "sum"),
             mean_uncertainty=("p_occ_std", "mean"),
             mean_w3_occ=("p_occ_mean", "mean"),
-            mean_bias_gap=("naive_det", lambda s: 0.0),
         )
     )
     bias_by_site = blind_w3.assign(bg=np.abs(blind_w3["naive_det"] - blind_w3["p_occ_mean"])).groupby("site_id")["bg"].mean()
@@ -626,5 +635,6 @@ def run_occupancy_analysis(
             for _, r in high_risk_blind.iterrows()
         ],
         "n_bootstrap": int(b_mat.shape[0]),
+        "bootstrap_draws": int(b_mat.shape[0] - 1),
         "n_cv_folds": int(n_folds),
     }

@@ -30,6 +30,7 @@ export interface HealthResponse {
   observation_count: number;
   cache_size_mb: number;
   uptime_s: number;
+  weights_warning?: string | null;
 }
 
 export interface DemoScenarioMeta {
@@ -38,6 +39,7 @@ export interface DemoScenarioMeta {
   short_description: string;
   obs_id: string;
   expected_gate: GateStatus;
+  expected_match?: string | null;
   display_order: number;
 }
 
@@ -156,6 +158,8 @@ export interface ObservationSummary {
   priority_score: number;
   priority_breakdown: PriorityBreakdown;
   cluster_id?: string | null;
+  umap_x?: number | null;
+  umap_y?: number | null;
   audio_url?: string | null;
   image_url?: string | null;
   source_split: string;
@@ -274,18 +278,24 @@ export interface BenchmarkHistoryResponse {
     eval_id: string;
     eval_scope: string;
     model_version: string;
+    ssl_enabled?: boolean | number | null;
     sample_count: number;
     known_macro_f1?: number | null;
     known_top1_acc?: number | null;
     ood_auroc?: number | null;
     ood_fpr95?: number | null;
     noise_rejection_rate?: number | null;
+    hdbscan_nmi_pre_ssl?: number | null;
     hdbscan_nmi_post_ssl?: number | null;
+    silhouette_pre_ssl?: number | null;
     silhouette_post_ssl?: number | null;
     clean_multimodal_f1?: number | null;
     corrupted_multimodal_f1?: number | null;
     audio_only_f1?: number | null;
     image_only_f1?: number | null;
+    report_markdown_path?: string | null;
+    raw_unmatched_detector_rows?: number | null;
+    raw_unmatched_detector_keys?: number | null;
     metrics_detail: Record<string, unknown>;
     created_at: string;
   } | null;

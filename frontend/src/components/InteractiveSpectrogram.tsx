@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SubEvent } from "../types/canopy";
 
 interface Props {
@@ -18,7 +18,20 @@ export function InteractiveSpectrogram({
 }: Props) {
   const [mode, setMode] = useState<"LOGMEL" | "PCEN">("LOGMEL");
   const [currentTime, setCurrentTime] = useState(0);
+  const [imgErr, setImgErr] = useState(false);
+  const [audioErr, setAudioErr] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const activeImg = mode === "PCEN" && pcenUrl ? pcenUrl : spectrogramUrl;
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [activeImg]);
+
+  useEffect(() => {
+    setAudioErr(false);
+    setCurrentTime(0);
+  }, [audioUrl]);
 
   if (!audioDiag.present) {
     return (
@@ -29,7 +42,6 @@ export function InteractiveSpectrogram({
   }
 
   const meta = (audioDiag.spectrogram_meta || {}) as Record<string, number>;
-  const activeImg = mode === "PCEN" && pcenUrl ? pcenUrl : spectrogramUrl;
   const dur = Math.max(0.1, Number(meta.duration_s || audioDiag.duration_s || 4.0));
   const fMin = Number(meta.f_min_hz || 80);
   const fMax = Math.max(fMin + 100, Number(meta.f_max_hz || 12000));
@@ -99,49 +111,99 @@ export function InteractiveSpectrogram({
       </div>
 
       {activeImg && (
-        <div style={{ position: "relative", width: "100%", borderRadius: 8, overflow: "hidden" }}>
-          <img src={activeImg} alt="Audio spectrogram" style={{ display: "block", width: "100%", height: "auto" }} />
-          <svg
-            viewBox={`0 0 ${wPx} ${hPx}`}
-            style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+        imgErr ? (
+          <div
+            style={{
+              padding: "24px 14px",
+              textAlign: "center",
+              borderRadius: 8,
+              border: "1px dashed var(--border-strong)",
+              background: "#04080a",
+              color: "var(--text-muted)",
+              fontSize: 12,
+            }}
           >
-            {audioEvents.map((ev) => {
-              const x1 = mapTimeX(ev.t_start_s ?? 0);
-              const x2 = mapTimeX(ev.t_end_s ?? dur);
-              const yTop = mapFreqY(ev.f_max_hz ?? fMax);
-              const yBot = mapFreqY(ev.f_min_hz ?? fMin);
-              return (
-                <g key={ev.sub_event_id} style={{ cursor: "pointer" }} onClick={() => jumpTo(ev.t_start_s ?? 0)}>
-                  <rect
-                    x={x1}
-                    y={yTop}
-                    width={Math.max(4, x2 - x1)}
-                    height={Math.max(4, yBot - yTop)}
-                    fill="rgba(16, 185, 129, 0.10)"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                  />
-                  <text x={x1 + 4} y={Math.max(yTop + 13, pTop + 12)} fill="#e6f1f5" fontSize="11" fontWeight="bold">
-                    {ev.band_label} ({Number(ev.band_snr_db ?? 0).toFixed(0)}dB)
-                  </text>
-                </g>
-              );
-            })}
-            {currentTime > 0 && (
-              <line x1={mapTimeX(currentTime)} y1={pTop} x2={mapTimeX(currentTime)} y2={pBot} stroke="#f59e0b" strokeWidth={2} />
-            )}
-          </svg>
-        </div>
+            Spectrogram image unavailable ({activeImg}).
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ position: "relative", width: "100%", borderRadius: 8, overflow: "hidden" }}>
+              <img
+                src={activeImg}
+                alt="Audio spectrogram (Mel-scaled frequency axis)"
+                onError={() => setImgErr(true)}
+                style={{ display: "block", width: "100%", height: "auto" }}
+              />
+              <svg
+                viewBox={`0 0 ${wPx} ${hPx}`}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+              >
+                {audioEvents.map((ev) => {
+                  const x1 = mapTimeX(ev.t_start_s ?? 0);
+                  const x2 = mapTimeX(ev.t_end_s ?? dur);
+                  const yTop = mapFreqY(ev.f_max_hz ?? fMax);
+                  const yBot = mapFreqY(ev.f_min_hz ?? fMin);
+                  const snrText = `${Number(ev.band_snr_db ?? 0).toFixed(0)}dB`;
+                  const labelText = `${ev.band_label || "EVENT"} (${snrText})`;
+                  const pillW = Math.max(54, labelText.length * 6.4 + 10);
+                  const lblX = Math.min(pRight - pillW - 2, x1 + 3);
+                  const lblY = Math.max(pTop + 2, Math.min(pBot - 18, yTop + 3));
+                  return (
+                    <g key={ev.sub_event_id} style={{ cursor: "pointer" }} onClick={() => jumpTo(ev.t_start_s ?? 0)}>
+                      <title>{`${labelText} · ${(ev.t_start_s ?? 0).toFixed(2)}s–${(ev.t_end_s ?? dur).toFixed(2)}s · ${Math.round(ev.f_min_hz ?? fMin)}–${Math.round(ev.f_max_hz ?? fMax)} Hz (click to play)`}</title>
+                      <rect
+                        x={x1}
+                        y={yTop}
+                        width={Math.max(4, x2 - x1)}
+                        height={Math.max(4, yBot - yTop)}
+                        fill="rgba(16, 185, 129, 0.10)"
+                        stroke="#10b981"
+                        strokeWidth={2}
+                      />
+                      <rect
+                        x={lblX}
+                        y={lblY}
+                        width={pillW}
+                        height={16}
+                        rx={4}
+                        fill="rgba(6, 11, 14, 0.84)"
+                        stroke="rgba(16, 185, 129, 0.45)"
+                        strokeWidth={0.8}
+                      />
+                      <text x={lblX + 5} y={lblY + 11.5} fill="#e6f1f5" fontSize="10.5" fontWeight="bold" fontFamily="ui-monospace, monospace">
+                        {labelText}
+                      </text>
+                    </g>
+                  );
+                })}
+                {currentTime > 0 && (
+                  <line x1={mapTimeX(currentTime)} y1={pTop} x2={mapTimeX(currentTime)} y2={pBot} stroke="#f59e0b" strokeWidth={2} />
+                )}
+              </svg>
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: "var(--text-subtle)", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
+              <span>Y-axis: Mel-spaced frequency scale (mapped onto linear {Math.round(fMin)}–{Math.round(fMax)} Hz extent)</span>
+              <span>Click any green box to jump playback</span>
+            </div>
+          </div>
+        )
       )}
 
       {audioUrl && (
-        <audio
-          ref={audioRef}
-          controls
-          src={audioUrl}
-          onTimeUpdate={(e) => setCurrentTime((e.target as HTMLAudioElement).currentTime)}
-          style={{ width: "100%", marginTop: 8, height: 34 }}
-        />
+        audioErr ? (
+          <div style={{ marginTop: 8, fontSize: 11.5, color: "var(--amber)" }}>
+            Audio playback unavailable for this stream ({audioUrl}).
+          </div>
+        ) : (
+          <audio
+            ref={audioRef}
+            controls
+            src={audioUrl}
+            onError={() => setAudioErr(true)}
+            onTimeUpdate={(e) => setCurrentTime((e.target as HTMLAudioElement).currentTime)}
+            style={{ width: "100%", marginTop: 8, height: 34 }}
+          />
+        )
       )}
     </div>
   );
