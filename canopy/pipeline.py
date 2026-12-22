@@ -20,6 +20,8 @@ from canopy.discovery.clusterer import cluster_unfamiliar_observations
 from canopy.discovery.priority import compute_priority_score
 from canopy.discovery.ssl_adapter import SSLDomainAdapter
 from canopy.fusion.multimodal import (
+    SIGMA_VISION,
+    VISION_ROI_SIGMOID_CENTER,
     compute_audio_reliability,
     compute_vision_reliability,
     fuse_modalities,
@@ -227,21 +229,24 @@ def analyze_observation(
             ev_conf = 0.5
             ev_gate = "UNFAMILIAR_BIOLOGICAL"
             ev_ood = 2.0
-            if ev_emb_res.birdnet_top_species:
-                top_bn = ev_emb_res.birdnet_top_species[0]
-                if top_bn["prob"] >= 0.35:
-                    ev_taxon = top_bn["scientific_name"]
-                    ev_conf = float(top_bn["prob"])
-                    ev_gate = "KNOWN_SPECIES"
-                    ev_ood = 1.0
+            top_bn = ev_emb_res.birdnet_top_species[0] if ev_emb_res.birdnet_top_species else None
+            if top_bn is not None and float(top_bn["prob"]) >= 0.35:
+                ev_taxon = top_bn["scientific_name"]
+                ev_conf = float(top_bn["prob"])
+                ev_gate = "KNOWN_SPECIES"
+                ev_ood = 1.0
             elif audio_protos is not None and len(species_rows) > 0:
-                sims = audio_protos @ ev_emb_res.embedding_1024
-                best_i = int(np.argmax(sims))
-                ev_conf = round(float(max(0.0, sims[best_i])), 4)
-                if ev_conf >= 0.62:
-                    ev_taxon = species_rows[best_i]["scientific_name"]
-                    ev_gate = "KNOWN_SPECIES"
-                    ev_ood = round((1.0 - ev_conf) * 3.0, 4)
+                ap_norms = np.linalg.norm(audio_protos, axis=1)
+                valid_mask = ap_norms > 1e-6
+                if np.any(valid_mask):
+                    sims = np.full(len(species_rows), -np.inf, dtype=np.float32)
+                    sims[valid_mask] = audio_protos[valid_mask] @ ev_emb_res.embedding_1024
+                    best_i = int(np.argmax(sims))
+                    ev_conf = round(float(max(0.0, sims[best_i])), 4)
+                    if ev_conf >= 0.62:
+                        ev_taxon = species_rows[best_i]["scientific_name"]
+                        ev_gate = "KNOWN_SPECIES"
+                        ev_ood = round((1.0 - ev_conf) * 3.0, 4)
 
             audio_sub_events.append(
                 {
@@ -306,7 +311,10 @@ def analyze_observation(
                 v_sims = vision_protos @ r_emb
                 best_vi = int(np.argmax(v_sims))
                 raw_sim = float(v_sims[best_vi])
-                roi_conf = round(float(1.0 / (1.0 + np.exp(-(raw_sim - 0.21) / 0.045))), 4)
+                roi_conf = round(
+                    float(1.0 / (1.0 + np.exp(-(raw_sim - VISION_ROI_SIGMOID_CENTER) / SIGMA_VISION))),
+                    4,
+                )
                 roi_ood = round((1.0 - roi_conf) * 4.5, 4)
                 if roi_conf >= CONFIG.tau_known:
                     roi_taxon = species_rows[best_vi]["scientific_name"]
@@ -550,13 +558,38 @@ def _persist_observation_and_detection(
     with transaction(db_path) as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO observations (
+            INSERT INTO observations (
                 obs_id, seq_id, site_id, captured_at, captured_hour, elevation_m, habitat,
                 lat, lon, audio_path, image_path, tabular_features_json,
                 raw_species_label, canonical_species_label, label_conflict_flag,
                 dedup_hash, image_dhash, audio_fingerprint_vec, is_duplicate, duplicate_of_obs_id,
                 imputed_fields_json, source_split, source_license, source_url, ingest_batch_id
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(obs_id) DO UPDATE SET
+                seq_id = excluded.seq_id,
+                site_id = excluded.site_id,
+                captured_at = excluded.captured_at,
+                captured_hour = excluded.captured_hour,
+                elevation_m = excluded.elevation_m,
+                habitat = excluded.habitat,
+                lat = excluded.lat,
+                lon = excluded.lon,
+                audio_path = excluded.audio_path,
+                image_path = excluded.image_path,
+                tabular_features_json = excluded.tabular_features_json,
+                raw_species_label = excluded.raw_species_label,
+                canonical_species_label = excluded.canonical_species_label,
+                label_conflict_flag = excluded.label_conflict_flag,
+                dedup_hash = excluded.dedup_hash,
+                image_dhash = excluded.image_dhash,
+                audio_fingerprint_vec = excluded.audio_fingerprint_vec,
+                is_duplicate = excluded.is_duplicate,
+                duplicate_of_obs_id = excluded.duplicate_of_obs_id,
+                imputed_fields_json = excluded.imputed_fields_json,
+                source_split = excluded.source_split,
+                source_license = excluded.source_license,
+                source_url = excluded.source_url,
+                ingest_batch_id = excluded.ingest_batch_id
             """,
             (
                 det["obs_id"],
@@ -586,9 +619,16 @@ def _persist_observation_and_detection(
                 obs_record.get("ingest_batch_id"),
             ),
         )
+        existing_det = conn.execute(
+            "SELECT det_id FROM detections WHERE obs_id = ?",
+            (det["obs_id"],),
+        ).fetchone()
+        effective_det_id = str(existing_det["det_id"]) if existing_det is not None else det["det_id"]
+        det["det_id"] = effective_det_id
+
         conn.execute(
             """
-            INSERT OR REPLACE INTO detections (
+            INSERT INTO detections (
                 det_id, obs_id, modality_mode, gate_status, gate_substatus,
                 predicted_taxon, predicted_taxon_id, taxonomic_backoff_rank, taxonomic_backoff_label,
                 taxonomic_backoff_score, confidence, s_max, s_second, ood_distance,
@@ -598,9 +638,41 @@ def _persist_observation_and_detection(
                 spectrogram_url, dehazed_image_url, annotated_image_url,
                 audio_embed_vec, vision_embed_vec, model_version, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(obs_id) DO UPDATE SET
+                modality_mode = excluded.modality_mode,
+                gate_status = excluded.gate_status,
+                gate_substatus = excluded.gate_substatus,
+                predicted_taxon = excluded.predicted_taxon,
+                predicted_taxon_id = excluded.predicted_taxon_id,
+                taxonomic_backoff_rank = excluded.taxonomic_backoff_rank,
+                taxonomic_backoff_label = excluded.taxonomic_backoff_label,
+                taxonomic_backoff_score = excluded.taxonomic_backoff_score,
+                confidence = excluded.confidence,
+                s_max = excluded.s_max,
+                s_second = excluded.s_second,
+                ood_distance = excluded.ood_distance,
+                eco_plausibility = excluded.eco_plausibility,
+                audio_reliability = excluded.audio_reliability,
+                vision_reliability = excluded.vision_reliability,
+                bio_purity = excluded.bio_purity,
+                conflict_flag = excluded.conflict_flag,
+                conflict_reason = excluded.conflict_reason,
+                priority_score = excluded.priority_score,
+                priority_breakdown_json = excluded.priority_breakdown_json,
+                sub_events_json = excluded.sub_events_json,
+                xai_evidence_json = excluded.xai_evidence_json,
+                dossier_text = excluded.dossier_text,
+                dossier_source = excluded.dossier_source,
+                spectrogram_url = excluded.spectrogram_url,
+                dehazed_image_url = excluded.dehazed_image_url,
+                annotated_image_url = excluded.annotated_image_url,
+                audio_embed_vec = excluded.audio_embed_vec,
+                vision_embed_vec = excluded.vision_embed_vec,
+                model_version = excluded.model_version,
+                created_at = excluded.created_at
             """,
             (
-                det["det_id"],
+                effective_det_id,
                 det["obs_id"],
                 det["modality_mode"],
                 det["gate_status"],
@@ -635,20 +707,51 @@ def _persist_observation_and_detection(
                 det["created_at"],
             ),
         )
+        new_sub_ids = [ev["sub_event_id"] for ev in det["sub_events"]]
+        if new_sub_ids:
+            ph = ",".join("?" for _ in new_sub_ids)
+            conn.execute(
+                f"DELETE FROM sub_events WHERE det_id = ? AND sub_event_id NOT IN ({ph})",
+                (effective_det_id, *new_sub_ids),
+            )
+        else:
+            conn.execute("DELETE FROM sub_events WHERE det_id = ?", (effective_det_id,))
+
         for ev in det["sub_events"]:
             bbox = ev.get("bbox_norm") or (None, None, None, None)
             conn.execute(
                 """
-                INSERT OR REPLACE INTO sub_events (
+                INSERT INTO sub_events (
                     sub_event_id, det_id, obs_id, modality, event_index,
                     t_start_s, t_end_s, f_min_hz, f_max_hz, band_label, band_snr_db,
                     bbox_x1, bbox_y1, bbox_x2, bbox_y2, roi_confidence, sharpness_score,
                     predicted_taxon, gate_status, confidence, ood_distance
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(sub_event_id) DO UPDATE SET
+                    det_id = excluded.det_id,
+                    obs_id = excluded.obs_id,
+                    modality = excluded.modality,
+                    event_index = excluded.event_index,
+                    t_start_s = excluded.t_start_s,
+                    t_end_s = excluded.t_end_s,
+                    f_min_hz = excluded.f_min_hz,
+                    f_max_hz = excluded.f_max_hz,
+                    band_label = excluded.band_label,
+                    band_snr_db = excluded.band_snr_db,
+                    bbox_x1 = excluded.bbox_x1,
+                    bbox_y1 = excluded.bbox_y1,
+                    bbox_x2 = excluded.bbox_x2,
+                    bbox_y2 = excluded.bbox_y2,
+                    roi_confidence = excluded.roi_confidence,
+                    sharpness_score = excluded.sharpness_score,
+                    predicted_taxon = excluded.predicted_taxon,
+                    gate_status = excluded.gate_status,
+                    confidence = excluded.confidence,
+                    ood_distance = excluded.ood_distance
                 """,
                 (
                     ev["sub_event_id"],
-                    det["det_id"],
+                    effective_det_id,
                     det["obs_id"],
                     ev["modality"],
                     int(ev["event_index"]),
@@ -720,6 +823,24 @@ def recluster_observations(
         xai = json.loads(rd.get("xai_evidence_json") or "{}")
         ad = xai.get("audio_diagnostics") or {}
         vd = xai.get("vision_diagnostics") or {}
+        sub_evs = json.loads(rd.get("sub_events_json") or "[]")
+        peak_freq_hz = ad.get("peak_freq_hz")
+        if peak_freq_hz is None and isinstance(sub_evs, list):
+            audio_bands = [
+                ev for ev in sub_evs
+                if isinstance(ev, dict)
+                and ev.get("modality") == "AUDIO_BAND"
+                and ev.get("f_min_hz") is not None
+                and ev.get("f_max_hz") is not None
+            ]
+            if audio_bands:
+                strongest = max(audio_bands, key=lambda e: float(e.get("band_snr_db") or 0.0))
+                peak_freq_hz = 0.5 * (float(strongest["f_min_hz"]) + float(strongest["f_max_hz"]))
+        static_bg_corr = vd.get("static_bg_corr")
+        if static_bg_corr is None:
+            static_bg_corr = ad.get("static_bg_corr")
+        if static_bg_corr is None:
+            static_bg_corr = xai.get("static_bg_corr")
         v_emb = unpack_vector(rd.get("vision_embed_vec"))
         a_emb = unpack_vector(rd.get("audio_embed_vec"))
         # Unified normalized joint feature vector (512-v + 1024-a -> 1536-d)
@@ -737,6 +858,8 @@ def recluster_observations(
                 "aci_norm": ad.get("aci_norm"),
                 "ndsi": ad.get("ndsi"),
                 "tonality": ad.get("tonality"),
+                "peak_freq_hz": peak_freq_hz,
+                "static_bg_corr": static_bg_corr,
                 "yamnet_bio_prob": ad.get("yamnet_bio_prob"),
                 "roi_conf": vd.get("max_roi_conf"),
             }
@@ -751,6 +874,10 @@ def recluster_observations(
     cluster_input = mat
 
     if run_ssl_adaptation and mat.shape[0] >= 8:
+        from sklearn.decomposition import PCA
+
+        from canopy.discovery.clusterer import _run_hdbscan
+
         adapter = SSLDomainAdapter(in_dim=mat.shape[1], out_dim=128)
         seq_groups: dict[str, list[int]] = {}
         for idx, rec in enumerate(records):
@@ -760,7 +887,20 @@ def recluster_observations(
             if len(idxs) >= 2:
                 for a, b in zip(idxs[:-1], idxs[1:]):
                     pairs.append((a, b))
-        res_ssl = adapter.fit_unlabelled(mat, pair_indices=pairs)
+        x_norm = mat / (np.linalg.norm(mat, axis=1, keepdims=True) + 1e-12)
+        n_pca = min(32, x_norm.shape[0], x_norm.shape[1])
+        if x_norm.shape[1] > 32 and x_norm.shape[0] >= 4:
+            pre_feats = PCA(n_components=n_pca, random_state=42).fit_transform(x_norm).astype(np.float32)
+            pre_feats /= np.linalg.norm(pre_feats, axis=1, keepdims=True) + 1e-12
+        else:
+            pre_feats = x_norm
+        eff_min_size = max(2, min(min_cluster_size, max(2, x_norm.shape[0] // 2)))
+        pseudo_labels = _run_hdbscan(
+            pre_feats,
+            min_cluster_size=eff_min_size,
+            min_samples=min(CONFIG.hdbscan_min_samples, eff_min_size),
+        )
+        res_ssl = adapter.fit_unlabelled(mat, pair_indices=pairs, pseudo_labels=pseudo_labels)
         sil_pre = res_ssl.get("silhouette_pre")
         sil_post = res_ssl.get("silhouette_post")
         reverted = bool(res_ssl.get("reverted", False))

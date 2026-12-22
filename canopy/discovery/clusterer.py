@@ -265,14 +265,35 @@ def cluster_unfamiliar_observations(
         )
 
     # Cross-modal site/time co-occurrence linking (±30 min, >= 2 co-occurrences)
-    audio_clusters = [c for c in clusters if c["classification"] == "BIOLOGICAL_CANDIDATE" and c["modality_origin"] == "AUDIO"]
-    vision_clusters = [c for c in clusters if c["classification"] == "BIOLOGICAL_CANDIDATE" and c["modality_origin"] == "VISION"]
+    def _has_audio(m: dict[str, Any]) -> bool:
+        return str(m.get("modality_mode", "")).upper() in ("AUDIO_ONLY", "MULTIMODAL")
+
+    def _has_vision(m: dict[str, Any]) -> bool:
+        return str(m.get("modality_mode", "")).upper() in ("IMAGE_ONLY", "MULTIMODAL")
+
+    bio_clusters = [c for c in clusters if c["classification"] == "BIOLOGICAL_CANDIDATE"]
+    audio_clusters = [
+        c for c in bio_clusters
+        if c["modality_origin"] == "AUDIO"
+        or (c["modality_origin"] == "MULTIMODAL" and any(_has_audio(records[i]) for i in c["member_indices"]))
+    ]
+    vision_clusters = [
+        c for c in bio_clusters
+        if c["modality_origin"] == "VISION"
+        or (c["modality_origin"] == "MULTIMODAL" and any(_has_vision(records[i]) for i in c["member_indices"]))
+    ]
     cross_links: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
 
     for ac in audio_clusters:
-        a_members = [records[i] for i in ac["member_indices"]]
+        a_members = [records[i] for i in ac["member_indices"] if _has_audio(records[i])]
         for vc in vision_clusters:
-            v_members = [records[i] for i in vc["member_indices"]]
+            if ac["cluster_id"] == vc["cluster_id"]:
+                continue
+            pair_key = (min(ac["cluster_id"], vc["cluster_id"]), max(ac["cluster_id"], vc["cluster_id"]))
+            if pair_key in seen_pairs:
+                continue
+            v_members = [records[i] for i in vc["member_indices"] if _has_vision(records[i])]
             shared_sites: set[str] = set()
             co_count = 0
             for am in a_members:
@@ -280,6 +301,8 @@ def cluster_unfamiliar_observations(
                 if am_dt is None:
                     continue
                 for vm in v_members:
+                    if am.get("obs_id") == vm.get("obs_id"):
+                        continue
                     if str(am.get("site_id")) != str(vm.get("site_id")):
                         continue
                     vm_dt = _safe_dt(vm.get("captured_at"))
@@ -290,6 +313,7 @@ def cluster_unfamiliar_observations(
                         co_count += 1
                         shared_sites.add(str(am.get("site_id")))
             if co_count >= 2:
+                seen_pairs.add(pair_key)
                 conf = round(min(0.95, 0.45 + 0.15 * co_count + 0.10 * len(shared_sites)), 4)
                 ac["cross_modal_linked"] = True
                 ac["linked_cluster_id"] = vc["cluster_id"]

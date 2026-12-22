@@ -5,22 +5,25 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from pydantic import ValidationError
 
 from canopy.api.schemas import EvaluateDropRequest, MissionPluginSpec, MissionSolveRequest
 from canopy.config import CONFIG, MIDNIGHT_DROP_DIR, get_adaption_key
 from canopy.db import get_connection, transaction
 from canopy.ingest.cleaner import clean_and_integrate_records
-from canopy.ingest.schema_adapter import load_tabular_file, normalize_records, scan_folder_drop
+from canopy.ingest.schema_adapter import load_tabular_file, normalize_records
 from canopy.pipeline import analyze_observation, recluster_observations
 
 mission_router = APIRouter(prefix="/api", tags=["mission-and-eval"])
+_EVAL_FREEZE_LOCK = threading.Lock()
 
 _PLUGIN_REGISTRY: list[dict[str, Any]] = [
     {
@@ -45,7 +48,7 @@ _PLUGIN_REGISTRY: list[dict[str, Any]] = [
 def _extract_numeric_telemetry(text: str) -> dict[str, Any]:
     """Deterministically parse numeric and qualitative sensor/open-set cues embedded inside text questions."""
     patterns = {
-        "elevation_m": r"(?:elev(?:ation)?|alt(?:itude)?|\bat)\s*[=:]?\s*(\d{3,4}(?:\.\d+)?)\s*m?\b",
+        "elevation_m": r"(?:(?:elev(?:ation)?|alt(?:itude)?)\s*[=:]?\s*(\d{3,4}(?:\.\d+)?)\s*m?\b|\bat\s+(\d{3,4}(?:\.\d+)?)\s*m\b)",
         "frequency_hz": r"(\d{2,5}(?:\.\d+)?)\s*hz\b",
         "s_max": r"s[_\s]?max\s*[=:]?\s*(0?\.\d+|1\.0+)",
         "ood_distance": r"ood(?:[_\s]?distance)?\s*[=:]?\s*(\d+(?:\.\d+)?)",
@@ -61,10 +64,12 @@ def _extract_numeric_telemetry(text: str) -> dict[str, Any]:
     for key, pat in patterns.items():
         m = re.search(pat, text, flags=re.IGNORECASE)
         if m:
-            try:
-                parsed[key] = float(m.group(1))
-            except ValueError:
-                pass
+            raw_num = next((g for g in m.groups() if g is not None), None)
+            if raw_num is not None:
+                try:
+                    parsed[key] = float(raw_num)
+                except ValueError:
+                    pass
     low = text.lower()
     if "s_max" not in parsed and any(p in low for p in ("low known similarity", "low similarity", "no known match", "unfamiliar", "unknown species", "novel biological")):
         parsed["s_max"] = 0.38
@@ -211,7 +216,9 @@ def solve_question_deterministically(
 
     api_key = get_adaption_key("reserve") or get_adaption_key("data")
     stack_name = os.getenv("ADAPTION_STACK_NAME", "canopy-ecoreasoner-eval").strip()
+    online_attempted = False
     if allow_online and not CONFIG.offline_mode and api_key and stack_name:
+        online_attempted = True
         try:
             from adaption import Adaption
 
@@ -238,7 +245,8 @@ def solve_question_deterministically(
             fallback_used = True
 
     if not answer_summary:
-        fallback_used = True if (allow_online and not CONFIG.offline_mode and stack_name) else False
+        if online_attempted:
+            fallback_used = True
         if math_decision:
             answer_summary = (
                 f"Gate: {math_decision['gate_status']} ({math_decision.get('gate_substatus', 'NONE')}). "
@@ -284,114 +292,115 @@ def evaluate_drop_payload(
 ) -> dict[str, Any]:
     """Universal zero-train evaluation entrypoint across media, tabular, and question drops."""
     t0 = time.perf_counter()
-    prev_frozen = CONFIG.eval_frozen_mode
-    CONFIG.eval_frozen_mode = True
-    try:
-        checksum = CONFIG.state_checksum()
-        results: list[dict[str, Any]] = []
-        gate_summary: dict[str, int] = {}
+    with _EVAL_FREEZE_LOCK:
+        prev_frozen = CONFIG.eval_frozen_mode
+        CONFIG.eval_frozen_mode = True
+        try:
+            checksum = CONFIG.state_checksum()
+            results: list[dict[str, Any]] = []
+            gate_summary: dict[str, int] = {}
 
-        if rows:
-            norm = normalize_records(rows, source_split="midnight_drop", custom_mapping=column_mapping)
-            cleaned, _ = clean_and_integrate_records(norm)
-            for rec in cleaned:
-                if rec.get("is_duplicate"):
-                    continue
-                det = analyze_observation(rec, persist=persist_to_db, generate_visuals=persist_to_db)
-                g = det["gate_status"]
-                gate_summary[g] = gate_summary.get(g, 0) + 1
+            if rows:
+                norm = normalize_records(rows, source_split="midnight_drop", custom_mapping=column_mapping)
+                cleaned, _ = clean_and_integrate_records(norm)
+                for rec in cleaned:
+                    if rec.get("is_duplicate"):
+                        continue
+                    det = analyze_observation(rec, persist=persist_to_db, generate_visuals=persist_to_db)
+                    g = det["gate_status"]
+                    gate_summary[g] = gate_summary.get(g, 0) + 1
+                    results.append(
+                        {
+                            "item_id": det["obs_id"],
+                            "item_type": "TABULAR_RECORD" if det["modality_mode"] == "TABULAR_ONLY" else "OBSERVATION",
+                            "gate_status": g,
+                            "gate_substatus": det["gate_substatus"],
+                            "predicted_taxon": det["predicted_taxon"],
+                            "taxonomic_backoff_label": det["taxonomic_backoff_label"],
+                            "answer_text": None,
+                            "confidence": det["confidence"],
+                            "ood_distance": det["ood_distance"],
+                            "eco_plausibility": det["eco_plausibility"],
+                            "priority_score": det["priority_score"],
+                            "explanation": " ".join(det["xai_evidence"]["decision_rationale"]),
+                            "raw_trace": {"modality_mode": det["modality_mode"], "s_max": det["s_max"]},
+                        }
+                    )
+
+            for idx, q_item in enumerate(questions):
+                q_id = str(q_item.get("id") or q_item.get("question_id") or f"Q-{idx+1:03d}")
+                q_text = str(q_item.get("question") or q_item.get("prompt") or q_item.get("question_text") or "")
+                q_ctx = q_item.get("context") if isinstance(q_item.get("context"), list) else ([q_item["context"]] if isinstance(q_item.get("context"), dict) else [])
+                if q_item.get("telemetry"):
+                    q_ctx = [q_item["telemetry"]]
+                solved = solve_question_deterministically(q_text, context_records=q_ctx, allow_online=True)
+                math_gate = (solved["structured_answer"].get("math_adjudication") or {}).get("gate_status")
                 results.append(
                     {
-                        "item_id": det["obs_id"],
-                        "item_type": "TABULAR_RECORD" if det["modality_mode"] == "TABULAR_ONLY" else "OBSERVATION",
-                        "gate_status": g,
-                        "gate_substatus": det["gate_substatus"],
-                        "predicted_taxon": det["predicted_taxon"],
-                        "taxonomic_backoff_label": det["taxonomic_backoff_label"],
-                        "answer_text": None,
-                        "confidence": det["confidence"],
-                        "ood_distance": det["ood_distance"],
-                        "eco_plausibility": det["eco_plausibility"],
-                        "priority_score": det["priority_score"],
-                        "explanation": " ".join(det["xai_evidence"]["decision_rationale"]),
-                        "raw_trace": {"modality_mode": det["modality_mode"], "s_max": det["s_max"]},
+                        "item_id": q_id,
+                        "item_type": "QUESTION_TASK",
+                        "gate_status": math_gate,
+                        "gate_substatus": None,
+                        "predicted_taxon": None,
+                        "taxonomic_backoff_label": None,
+                        "answer_text": solved["answer_summary"],
+                        "confidence": solved["confidence"],
+                        "ood_distance": None,
+                        "eco_plausibility": None,
+                        "priority_score": None,
+                        "explanation": solved["reasoning_mode"],
+                        "raw_trace": solved["structured_answer"],
                     }
                 )
 
-        for idx, q_item in enumerate(questions):
-            q_id = str(q_item.get("id") or q_item.get("question_id") or f"Q-{idx+1:03d}")
-            q_text = str(q_item.get("question") or q_item.get("prompt") or q_item.get("question_text") or "")
-            q_ctx = q_item.get("context") if isinstance(q_item.get("context"), list) else ([q_item["context"]] if isinstance(q_item.get("context"), dict) else [])
-            if q_item.get("telemetry"):
-                q_ctx = [q_item["telemetry"]]
-            solved = solve_question_deterministically(q_text, context_records=q_ctx, allow_online=True)
-            math_gate = (solved["structured_answer"].get("math_adjudication") or {}).get("gate_status")
-            results.append(
-                {
-                    "item_id": q_id,
-                    "item_type": "QUESTION_TASK",
-                    "gate_status": math_gate,
-                    "gate_substatus": None,
-                    "predicted_taxon": None,
-                    "taxonomic_backoff_label": None,
-                    "answer_text": solved["answer_summary"],
-                    "confidence": solved["confidence"],
-                    "ood_distance": None,
-                    "eco_plausibility": None,
-                    "priority_score": None,
-                    "explanation": solved["reasoning_mode"],
-                    "raw_trace": solved["structured_answer"],
-                }
-            )
+            cluster_summary = None
+            if run_discovery_clustering and persist_to_db and any(r["item_type"] != "QUESTION_TASK" for r in results):
+                cluster_summary = recluster_observations(run_ssl_adaptation=False, min_cluster_size=2)
 
-        cluster_summary = None
-        if run_discovery_clustering and persist_to_db and any(r["item_type"] != "QUESTION_TASK" for r in results):
-            cluster_summary = recluster_observations(run_ssl_adaptation=False, min_cluster_size=2)
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            task_id = f"DROP-{uuid.uuid4().hex[:8].upper()}"
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if persist_to_db:
+                with transaction() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO mission_tasks (
+                            task_id, mission_code, task_type, input_mode, title, prompt_or_payload_json,
+                            status, answer_summary, structured_result_json, confidence, evidence_refs_json,
+                            reasoning_mode, frozen_weights_verified, model_state_checksum, latency_ms, completed_at
+                        ) VALUES (?, ?, 'EVALUATE_DROP', ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, 'FROZEN_DETERMINISTIC_MATH', 1, ?, ?, ?)
+                        """,
+                        (
+                            task_id,
+                            drop_name,
+                            input_mode,
+                            f"Drop Eval: {drop_name}",
+                            json.dumps({"rows": len(rows), "questions": len(questions)}),
+                            f"Processed {len(results)} items (frozen checksum {checksum[:12]})",
+                            json.dumps({"gate_summary": gate_summary}),
+                            1.0,
+                            json.dumps([r["item_id"] for r in results[:20]]),
+                            checksum,
+                            latency_ms,
+                            now,
+                        ),
+                    )
 
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        task_id = f"DROP-{uuid.uuid4().hex[:8].upper()}"
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if persist_to_db:
-            with transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO mission_tasks (
-                        task_id, mission_code, task_type, input_mode, title, prompt_or_payload_json,
-                        status, answer_summary, structured_result_json, confidence, evidence_refs_json,
-                        reasoning_mode, frozen_weights_verified, model_state_checksum, latency_ms, completed_at
-                    ) VALUES (?, ?, 'EVALUATE_DROP', ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, 'FROZEN_DETERMINISTIC_MATH', 1, ?, ?, ?)
-                    """,
-                    (
-                        task_id,
-                        drop_name,
-                        input_mode,
-                        f"Drop Eval: {drop_name}",
-                        json.dumps({"rows": len(rows), "questions": len(questions)}),
-                        f"Processed {len(results)} items (frozen checksum {checksum[:12]})",
-                        json.dumps({"gate_summary": gate_summary}),
-                        1.0,
-                        json.dumps([r["item_id"] for r in results[:20]]),
-                        checksum,
-                        latency_ms,
-                        now,
-                    ),
-                )
-
-        return {
-            "task_id": task_id,
-            "drop_name": drop_name,
-            "input_mode": input_mode,
-            "frozen_weights_verified": True,
-            "model_state_checksum": checksum,
-            "items_processed": len(results),
-            "gate_summary": gate_summary,
-            "results": results,
-            "cluster_summary": cluster_summary,
-            "latency_ms": latency_ms,
-            "fallback_used": False,
-        }
-    finally:
-        CONFIG.eval_frozen_mode = prev_frozen
+            return {
+                "task_id": task_id,
+                "drop_name": drop_name,
+                "input_mode": input_mode,
+                "frozen_weights_verified": True,
+                "model_state_checksum": checksum,
+                "items_processed": len(results),
+                "gate_summary": gate_summary,
+                "results": results,
+                "cluster_summary": cluster_summary,
+                "latency_ms": latency_ms,
+                "fallback_used": False,
+            }
+        finally:
+            CONFIG.eval_frozen_mode = prev_frozen
 
 
 @mission_router.post("/evaluate_drop")
@@ -402,11 +411,17 @@ async def api_evaluate_drop(
     input_mode: str = Form(default="MIXED_DROP"),
     column_mapping_json: str = Form(default="{}"),
 ) -> dict[str, Any]:
-    """Accepts JSON EvaluateDropRequest OR multipart CSV/JSON/JSONL/Parquet/ZIP upload."""
+    """Accepts JSON EvaluateDropRequest OR multipart CSV/JSON/JSONL/Parquet upload."""
     ct = (request.headers.get("content-type") or "").lower()
     if "application/json" in ct:
-        body = await request.json()
-        req = EvaluateDropRequest.model_validate(body)
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON request body: {exc}") from exc
+        try:
+            req = EvaluateDropRequest.model_validate(body)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors()) from exc
         return evaluate_drop_payload(
             drop_name=req.drop_name,
             input_mode=req.input_mode,
@@ -420,28 +435,47 @@ async def api_evaluate_drop(
     if file is None:
         raise HTTPException(status_code=400, detail="Provide JSON body or multipart file upload.")
 
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded drop file is empty.")
+
+    try:
+        col_map = json.loads(column_mapping_json or "{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid column_mapping_json: {exc}") from exc
+    if not isinstance(col_map, dict):
+        raise HTTPException(status_code=400, detail="column_mapping_json must be a JSON object.")
+
     MIDNIGHT_DROP_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename or "drop.json").name
     dest = MIDNIGHT_DROP_DIR / f"{uuid.uuid4().hex[:6]}_{safe_name}"
-    dest.write_bytes(await file.read())
-    col_map = json.loads(column_mapping_json or "{}")
+    dest.write_bytes(raw_bytes)
 
     rows: list[dict[str, Any]] = []
     questions: list[dict[str, Any]] = []
     ext = dest.suffix.lower()
     if ext in {".json", ".jsonl"}:
-        if ext == ".jsonl":
-            items = [json.loads(l) for l in dest.read_text(encoding="utf-8").splitlines() if l.strip()]
-        else:
-            raw = json.loads(dest.read_text(encoding="utf-8"))
-            items = raw if isinstance(raw, list) else raw.get("questions") or raw.get("rows") or [raw]
+        try:
+            text = dest.read_text(encoding="utf-8")
+            if ext == ".jsonl":
+                items = [json.loads(l) for l in text.splitlines() if l.strip()]
+            else:
+                raw = json.loads(text)
+                items = raw if isinstance(raw, list) else raw.get("questions") or raw.get("rows") or [raw]
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid {ext} upload: {exc}") from exc
+        if not isinstance(items, list):
+            raise HTTPException(status_code=400, detail=f"Parsed {ext} payload must be a list or object.")
         for obj in items:
             if isinstance(obj, dict) and ("question" in obj or "question_text" in obj):
                 questions.append(obj)
             elif isinstance(obj, dict):
                 rows.append(obj)
     elif ext in {".csv", ".parquet"}:
-        df = load_tabular_file(dest)
+        try:
+            df = load_tabular_file(dest)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Failed to parse {ext} file: {exc}") from exc
         for rec in df.to_dict(orient="records"):
             if "question" in rec or "question_text" in rec:
                 questions.append(rec)
@@ -520,17 +554,26 @@ def api_mission_solve(req: MissionSolveRequest) -> dict[str, Any]:
 
 
 @mission_router.get("/mission/tasks")
-def api_list_mission_tasks(limit: int = 25) -> dict[str, Any]:
+def api_list_mission_tasks(
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
     conn = get_connection()
+    total = conn.execute("SELECT COUNT(*) FROM mission_tasks").fetchone()[0]
     rows = conn.execute(
         """
         SELECT task_id, mission_code, task_type, input_mode, title, status, answer_summary,
                confidence, reasoning_mode, frozen_weights_verified, latency_ms, created_at
-        FROM mission_tasks ORDER BY created_at DESC LIMIT ?
+        FROM mission_tasks ORDER BY created_at DESC LIMIT ? OFFSET ?
         """,
-        (limit,),
+        (limit, offset),
     ).fetchall()
-    return {"total": len(rows), "items": [dict(r) for r in rows]}
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["frozen_weights_verified"] = bool(d["frozen_weights_verified"])
+        items.append(d)
+    return {"total": int(total), "limit": limit, "offset": offset, "items": items}
 
 
 @mission_router.get("/mission/plugins")

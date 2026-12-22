@@ -10,6 +10,11 @@ import numpy as np
 from canopy.fusion.ecology import apply_damped_bayesian_prior, compute_ecological_plausibility
 from canopy.fusion.tabular_encoder import score_species_frequency_fit
 
+MU_VISION = 0.175
+SIGMA_VISION = 0.045
+# Stricter center for individual ROI crops so background/held-out ROIs do not false-accept as known species.
+VISION_ROI_SIGMOID_CENTER = 0.21
+
 
 def _sigmoid(x: float) -> float:
     x_clamped = max(-30.0, min(30.0, float(x)))
@@ -107,8 +112,8 @@ def fuse_modalities(
         }
 
     cal = calibration or {}
-    mu_v = float(cal.get("mu_vision", 0.175))
-    sig_v = float(cal.get("sigma_vision", 0.045))
+    mu_v = float(cal.get("mu_vision", MU_VISION))
+    sig_v = float(cal.get("sigma_vision", SIGMA_VISION))
     mu_a = float(cal.get("mu_audio", 0.42))
     sig_a = float(cal.get("sigma_audio", 0.14))
     temp_v = float(cal.get("temp_vision", 16.0))
@@ -130,16 +135,29 @@ def fuse_modalities(
     # Compute raw cosines & calibrated affinities per modality
     raw_cos_a = np.zeros(n_sp, dtype=np.float32)
     aff_a = np.zeros(n_sp, dtype=np.float32)
+    audio_valid_mask = np.zeros(n_sp, dtype=bool)
+    has_a_evidence = False
     if has_a and audio_emb is not None and audio_protos is not None:
-        raw_cos_a = (audio_protos @ audio_emb).astype(np.float32)
+        audio_proto_norms = np.linalg.norm(audio_protos, axis=1)
+        audio_valid_mask = audio_proto_norms > 1e-6
+        if np.any(audio_valid_mask):
+            raw_cos_a[audio_valid_mask] = (audio_protos[audio_valid_mask] @ audio_emb).astype(np.float32)
         # Boost matching BirdNET ONNX species hits smoothly into raw_cos_a
         if birdnet_preds:
             bn_map = {p["scientific_name"].lower(): float(p["prob"]) for p in birdnet_preds}
             for i, row in enumerate(species_rows):
                 sci_l = str(row["scientific_name"]).lower()
                 if sci_l in bn_map:
-                    raw_cos_a[i] = max(float(raw_cos_a[i]), 0.45 + 0.50 * bn_map[sci_l])
-        aff_a = np.array([_sigmoid((float(c) - mu_a) / max(sig_a, 1e-4)) for c in raw_cos_a], dtype=np.float32)
+                    hit_score = 0.45 + 0.50 * bn_map[sci_l]
+                    if audio_valid_mask[i]:
+                        raw_cos_a[i] = max(float(raw_cos_a[i]), hit_score)
+                    else:
+                        raw_cos_a[i] = hit_score
+                        audio_valid_mask[i] = True
+        has_a_evidence = bool(np.any(audio_valid_mask))
+        if has_a_evidence:
+            for i in np.flatnonzero(audio_valid_mask):
+                aff_a[i] = _sigmoid((float(raw_cos_a[i]) - mu_a) / max(sig_a, 1e-4))
     elif has_tab_ac and tabular_signals:
         # Tabular-only acoustic frequency band fit
         aff_a = np.array(
@@ -155,6 +173,8 @@ def fuse_modalities(
             dtype=np.float32,
         )
         raw_cos_a = aff_a.copy()
+        audio_valid_mask[:] = True
+        has_a_evidence = True
         if alpha_a <= 0.0:
             alpha_a = 0.65
 
@@ -164,36 +184,48 @@ def fuse_modalities(
         raw_cos_v = (vision_protos @ vision_emb).astype(np.float32)
         aff_v = np.array([_sigmoid((float(c) - mu_v) / max(sig_v, 1e-4)) for c in raw_cos_v], dtype=np.float32)
 
-    p_a = _softmax(raw_cos_a, temp_a) if (has_a or has_tab_ac) else np.zeros(n_sp, dtype=np.float32)
+    if has_a_evidence:
+        masked_cos_a = np.where(audio_valid_mask, raw_cos_a, -1e9).astype(np.float32)
+        p_a = _softmax(masked_cos_a, temp_a)
+    else:
+        p_a = np.zeros(n_sp, dtype=np.float32)
     p_v = _softmax(raw_cos_v, temp_v) if has_v else np.zeros(n_sp, dtype=np.float32)
 
     # Conflict check ("Evidence Tug-of-War")
-    eff_a, eff_v = float(alpha_a), float(alpha_v)
+    eff_a = float(alpha_a) if has_a_evidence else 0.0
+    eff_v = float(alpha_v)
     jsd = 0.0
     conflict_flag = False
     conflict_type = "NONE"
     conflict_reason: str | None = None
 
     if (has_a or has_tab_ac) and has_v:
-        jsd = _js_divergence(p_a, p_v)
+        if has_a_evidence:
+            jsd = _js_divergence(p_a, p_v)
         top_a_idx = int(np.argmax(aff_a))
         top_v_idx = int(np.argmax(aff_v))
-        if abs(eff_a - eff_v) > 0.30 and (jsd > 0.40 or min(eff_a, eff_v) < 0.25):
+        if abs(alpha_a - alpha_v) > 0.30 and (jsd > 0.40 or min(alpha_a, alpha_v) < 0.25):
             conflict_flag = True
             conflict_type = "ASYMMETRIC_DEGRADATION"
-            if eff_a > eff_v:
-                eff_v *= 0.15
-                conflict_reason = (
-                    f"Visual reliability degraded (alpha_v={alpha_v:.2f} << alpha_a={alpha_a:.2f}); "
-                    f"resolved in favor of acoustic stream (top affinity '{species_rows[top_a_idx]['common_name']}')."
-                )
+            if alpha_a > alpha_v:
+                if has_a_evidence:
+                    eff_v *= 0.15
+                    conflict_reason = (
+                        f"Visual reliability degraded (alpha_v={alpha_v:.2f} << alpha_a={alpha_a:.2f}); "
+                        f"resolved in favor of acoustic stream (top affinity '{species_rows[top_a_idx]['common_name']}')."
+                    )
+                else:
+                    conflict_reason = (
+                        f"Visual reliability degraded (alpha_v={alpha_v:.2f} << alpha_a={alpha_a:.2f}); "
+                        f"no valid audio prototypes available for acoustic species scoring."
+                    )
             else:
                 eff_a *= 0.15
                 conflict_reason = (
                     f"Acoustic reliability degraded (alpha_a={alpha_a:.2f} << alpha_v={alpha_v:.2f}); "
                     f"resolved in favor of visual stream (top affinity '{species_rows[top_v_idx]['common_name']}')."
                 )
-        elif eff_a > 0.60 and eff_v > 0.60 and top_a_idx != top_v_idx and jsd > 0.40:
+        elif has_a_evidence and eff_a > 0.60 and eff_v > 0.60 and top_a_idx != top_v_idx and jsd > 0.40:
             conflict_flag = True
             conflict_type = "CLEAN_CO_OCCURRENCE"
             conflict_reason = (
@@ -244,24 +276,26 @@ def fuse_modalities(
     # Support explicit tabular s_max override when tabular QA/telemetry includes precomputed scores
     if tabular_signals and tabular_signals.get("s_max_override") is not None and not has_a and not has_v:
         s_max = float(np.clip(tabular_signals["s_max_override"], 0.0, 1.0))
+        margin = max(margin, 0.25)
 
     top_candidates = []
     for idx in order[:5]:
         r = species_rows[int(idx)]
         tid = str(r["taxon_id"])
+        i_idx = int(idx)
         top_candidates.append(
             {
                 "taxon_id": tid,
                 "scientific_name": r["scientific_name"],
                 "common_name": r["common_name"],
                 "family": r["taxonomic_family"],
-                "sensory_affinity": round(float(sensory_aff[int(idx)]), 4),
-                "audio_affinity": round(float(aff_a[int(idx)]), 4) if (has_a or has_tab_ac) else None,
-                "vision_affinity": round(float(aff_v[int(idx)]), 4) if has_v else None,
-                "audio_cos": round(float(raw_cos_a[int(idx)]), 4) if has_a else None,
-                "vision_cos": round(float(raw_cos_v[int(idx)]), 4) if has_v else None,
+                "sensory_affinity": round(float(sensory_aff[i_idx]), 4),
+                "audio_affinity": round(float(aff_a[i_idx]), 4) if audio_valid_mask[i_idx] else None,
+                "vision_affinity": round(float(aff_v[i_idx]), 4) if has_v else None,
+                "audio_cos": round(float(raw_cos_a[i_idx]), 4) if (has_a and audio_valid_mask[i_idx]) else None,
+                "vision_cos": round(float(raw_cos_v[i_idx]), 4) if has_v else None,
                 "eco_plausibility": eco_scalar_map[tid],
-                "conformal_p_score": round(float(1.0 - probs[int(idx)]), 4),
+                "conformal_p_score": round(float(1.0 - probs[i_idx]), 4),
             }
         )
 
@@ -285,7 +319,7 @@ def fuse_modalities(
         "sensory_affinities": sensory_aff,
         "probs": probs,
         "eco_best": eco_map[best_tid],
-        "audio_sim_top1": round(float(raw_cos_a[top_idx]), 4) if has_a else None,
+        "audio_sim_top1": round(float(raw_cos_a[top_idx]), 4) if (has_a and audio_valid_mask[top_idx]) else None,
         "vision_sim_top1": round(float(raw_cos_v[top_idx]), 4) if has_v else None,
     }
 

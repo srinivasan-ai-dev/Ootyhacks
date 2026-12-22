@@ -7,24 +7,32 @@ import math
 from typing import Any
 
 
-def _diel_match(hour: int | None, diel_pattern: str) -> float | None:
+def _diel_match(hour: int | float | None, diel_pattern: str) -> float | None:
     if hour is None:
         return None
+    try:
+        h = float(hour)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(h) or h < 0.0 or h > 24.0:
+        return None
+    # Note: captured_hour is stored as local solar hour by cleaner.py (no UTC->IST shift here).
+    h = h % 24.0
     d = (diel_pattern or "DIURNAL").upper()
     if d == "CATHEMERAL":
         return 0.90
     if d == "DIURNAL":
-        if 6 <= hour <= 18:
+        if 6.0 <= h <= 18.0:
             return 1.0
-        dist = min(abs(hour - 6), abs(hour - 18), 24 - abs(hour - 6), 24 - abs(hour - 18))
+        dist = min(abs(h - 6.0), abs(h - 18.0), 24.0 - abs(h - 6.0), 24.0 - abs(h - 18.0))
         return max(0.05, math.exp(-(dist**2) / (2 * 2.2**2)))
     if d == "NOCTURNAL":
-        if hour >= 19 or hour <= 5:
+        if h >= 19.0 or h <= 5.0:
             return 1.0
-        dist = min(abs(hour - 19), abs(hour - 5))
+        dist = min(abs(h - 19.0), abs(h - 5.0))
         return max(0.05, math.exp(-(dist**2) / (2 * 2.0**2)))
     if d == "CREPUSCULAR":
-        dist = min(abs(hour - 6), abs(hour - 18))
+        dist = min(abs(h - 6.0), abs(h - 18.0), 24.0 - abs(h - 6.0), 24.0 - abs(h - 18.0))
         return max(0.10, math.exp(-(dist**2) / (2 * 2.0**2)))
     return 0.75
 
@@ -53,9 +61,17 @@ def _habitat_match(obs_hab: str | None, species_habitats: list[str]) -> float | 
 def _elevation_match(elev_m: float | None, e_min: float, e_max: float) -> float | None:
     if elev_m is None:
         return None
-    if e_min <= elev_m <= e_max:
+    try:
+        e_val = float(elev_m)
+        lo = float(e_min)
+        hi = float(e_max)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(e_val) and math.isfinite(lo) and math.isfinite(hi)):
+        return None
+    if lo <= e_val <= hi:
         return 1.0
-    delta = (e_min - elev_m) if elev_m < e_min else (elev_m - e_max)
+    delta = (lo - e_val) if e_val < lo else (e_val - hi)
     return max(0.03, math.exp(-(delta**2) / (2.0 * 320.0**2)))
 
 
@@ -77,12 +93,23 @@ def compute_ecological_plausibility(
     eff_hour = None if "fallback_noon" in str(imp.get("captured_at", "")) else captured_hour
 
     hab_list_raw = species_row.get("habitats_json") or "[]"
-    hab_list = json.loads(hab_list_raw) if isinstance(hab_list_raw, str) else list(hab_list_raw)
+    if isinstance(hab_list_raw, str):
+        try:
+            parsed_habs = json.loads(hab_list_raw)
+            hab_list = list(parsed_habs) if isinstance(parsed_habs, list) else []
+        except (TypeError, ValueError):
+            hab_list = []
+    elif isinstance(hab_list_raw, (list, tuple, set)):
+        hab_list = list(hab_list_raw)
+    else:
+        hab_list = []
 
+    raw_e_min = species_row.get("elevation_min_m")
+    raw_e_max = species_row.get("elevation_max_m")
     e_score = _elevation_match(
         eff_elev,
-        float(species_row.get("elevation_min_m", 0.0)),
-        float(species_row.get("elevation_max_m", 2700.0)),
+        0.0 if raw_e_min is None else raw_e_min,
+        2700.0 if raw_e_max is None else raw_e_max,
     )
     h_score = _habitat_match(eff_hab, hab_list)
     d_score = _diel_match(eff_hour, str(species_row.get("diel_pattern", "DIURNAL")))

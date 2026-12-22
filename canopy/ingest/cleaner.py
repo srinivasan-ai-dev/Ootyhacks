@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -188,8 +189,9 @@ def clean_and_integrate_records(
         item = dict(rec)
         imputed: dict[str, Any] = {}
 
-        site_id = str(item.get("site_id") or "NILGIRI_S01").strip()
-        if not item.get("site_id"):
+        raw_site = item.get("site_id")
+        site_id = (str(raw_site).strip() if raw_site is not None else "") or "NILGIRI_S01"
+        if not raw_site or not str(raw_site).strip():
             imputed["site_id"] = "default_site"
         item["site_id"] = site_id
         site_ref = sites.get(site_id)
@@ -209,7 +211,16 @@ def clean_and_integrate_records(
         item["captured_hour"] = int(dt.hour)
 
         # Elevation, habitat, GPS imputation
-        if item.get("elevation_m") is None:
+        raw_elev = item.get("elevation_m")
+        parsed_elev: float | None = None
+        if raw_elev is not None:
+            try:
+                val = float(raw_elev)
+                if math.isfinite(val):
+                    parsed_elev = val
+            except (TypeError, ValueError):
+                parsed_elev = None
+        if parsed_elev is None:
             if site_ref is not None:
                 item["elevation_m"] = float(site_ref["elevation_m"])
                 imputed["elevation_m"] = f"site_baseline:{site_id}"
@@ -217,7 +228,7 @@ def clean_and_integrate_records(
                 item["elevation_m"] = 1800.0
                 imputed["elevation_m"] = "nilgiri_median_fallback"
         else:
-            item["elevation_m"] = float(item["elevation_m"])
+            item["elevation_m"] = parsed_elev
 
         if not item.get("habitat"):
             if site_ref is not None:

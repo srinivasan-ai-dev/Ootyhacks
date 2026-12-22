@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from canopy.adaption_pipe.dossier import generate_grounded_dossier
@@ -26,7 +26,15 @@ from canopy.vision.embedder import VISION_EMBEDDER
 
 router = APIRouter(prefix="/api", tags=["canopy-core"])
 _START_TIME = time.time()
-_CPU_POOL = ThreadPoolExecutor(max_workers=2)
+_SAFE_MEDIA_PREFIXES = (
+    "raw",
+    "stress_test",
+    "cache/spectrograms",
+    "cache/annotated",
+    "cache/dehazed",
+    "cache/uploads",
+    "cache/renders",
+)
 
 
 def _dir_size_mb(path: Path) -> float:
@@ -97,8 +105,13 @@ async def api_analyze(
     if audio is None and image is None and (not tabular_features_json or tabular_features_json.strip() in {"", "{}"}):
         raise HTTPException(status_code=400, detail="Provide at least one modality: audio, image, or tabular features.")
 
-    meta = json.loads(metadata_json or "{}")
-    tab = json.loads(tabular_features_json or "{}")
+    try:
+        meta = json.loads(metadata_json or "{}")
+        tab = json.loads(tabular_features_json or "{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON in metadata or tabular features: {exc}") from exc
+    if not isinstance(meta, dict) or not isinstance(tab, dict):
+        raise HTTPException(status_code=400, detail="metadata_json and tabular_features_json must be JSON objects.")
     upload_dir = CACHE_DIR / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
     obs_id = f"OBS-{uuid.uuid4().hex[:10].upper()}"
@@ -136,9 +149,11 @@ async def api_analyze(
         "source_split": meta.get("source_split", "field"),
         "tabular_features": tab,
     }
-    cleaned, _ = clean_and_integrate_records([raw_rec])
     try:
+        cleaned, _ = clean_and_integrate_records([raw_rec])
         return await run_in_threadpool(lambda: analyze_observation(cleaned[0], persist=True, generate_visuals=True))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid observation input: {exc}") from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Media analysis failed: {exc}") from exc
 
@@ -159,10 +174,27 @@ async def api_ingest_batch(
     tmp_file = tmp_dir / f"{uuid.uuid4().hex[:8]}_{Path(file.filename or 'batch.csv').name}"
     tmp_file.write_bytes(raw_bytes)
 
-    df = load_tabular_file(tmp_file)
-    col_map = json.loads(column_mapping_json or "{}")
-    norm = normalize_records(df.to_dict(orient="records"), source_split=source_split, base_dir=DATA_DIR, custom_mapping=col_map)
-    cleaned, stats = clean_and_integrate_records(norm)
+    try:
+        col_map = json.loads(column_mapping_json or "{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid column_mapping_json: {exc}") from exc
+    if not isinstance(col_map, dict):
+        raise HTTPException(status_code=400, detail="column_mapping_json must be a JSON object.")
+
+    try:
+        df = load_tabular_file(tmp_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Unsupported or invalid batch file: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Failed to parse batch file: {exc}") from exc
+
+    try:
+        norm = normalize_records(df.to_dict(orient="records"), source_split=source_split, base_dir=DATA_DIR, custom_mapping=col_map)
+        cleaned, stats = clean_and_integrate_records(norm)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Batch normalization/cleaning failed: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Batch cleaning failed: {exc}") from exc
 
     batch_id = f"BATCH-{uuid.uuid4().hex[:8].upper()}"
     with transaction() as conn:
@@ -188,12 +220,16 @@ async def api_ingest_batch(
         )
 
     processed_ids: list[str] = []
+    errors: list[dict[str, str]] = []
     for item in cleaned:
         item["ingest_batch_id"] = batch_id
         if item.get("is_duplicate"):
             continue
-        res = await run_in_threadpool(lambda r=item: analyze_observation(r, persist=True, generate_visuals=True))
-        processed_ids.append(res["obs_id"])
+        try:
+            res = await run_in_threadpool(lambda r=item: analyze_observation(r, persist=True, generate_visuals=True))
+            processed_ids.append(res["obs_id"])
+        except Exception as exc:
+            errors.append({"obs_id": str(item.get("obs_id") or ""), "error": str(exc)})
 
     if auto_recluster and processed_ids:
         await run_in_threadpool(lambda: recluster_observations(run_ssl_adaptation=False))
@@ -202,6 +238,7 @@ async def api_ingest_batch(
         "batch_id": batch_id,
         **stats,
         "processed_obs_ids": processed_ids,
+        "errors": errors,
         "reclustered": auto_recluster,
         "cleaning_log": stats,
     }
@@ -215,8 +252,8 @@ def api_list_observations(
     min_priority: float = 0.0,
     conflict_only: bool = False,
     cluster_id: str | None = None,
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
     conn = get_connection()
     where = ["o.is_duplicate = 0", "d.priority_score >= ?"]
@@ -273,9 +310,12 @@ def _rel_media(fpath: str | None) -> str | None:
     if not fpath:
         return None
     try:
-        return "/media/" + Path(fpath).resolve().relative_to(DATA_DIR.resolve()).as_posix()
+        rel = Path(fpath).resolve().relative_to(DATA_DIR.resolve()).as_posix()
     except Exception:
         return None
+    if any(rel == prefix or rel.startswith(f"{prefix}/") for prefix in _SAFE_MEDIA_PREFIXES):
+        return f"/media/{rel}"
+    return None
 
 
 @router.get("/observations/{obs_id}")
@@ -414,7 +454,7 @@ def api_get_clusters(classification: str | None = None) -> dict[str, Any]:
         FROM detections d
         JOIN observations o ON d.obs_id = o.obs_id
         LEFT JOIN discovery_clusters c ON d.cluster_id = c.cluster_id
-        WHERE d.umap_x IS NOT NULL AND d.umap_y IS NOT NULL
+        WHERE d.umap_x IS NOT NULL AND d.umap_y IS NOT NULL AND o.is_duplicate = 0
         """
     ).fetchall()
 
@@ -472,22 +512,28 @@ def api_analytics_ecology(site_id: str | None = None) -> dict[str, Any]:
         d = dict(r)
         g = d["gate_status"]
         gate_counts[g] = gate_counts.get(g, 0) + 1
-        elev = float(d["elevation_m"])
-        b_lbl = next((lbl for lbl, lo, hi in bands_def if lo <= elev < hi), ">2000m")
-        bs = band_stats[b_lbl]
-        if g == "KNOWN_SPECIES":
-            bs["known_count"] += 1
-            if d["predicted_taxon"]:
-                bs["taxa"].add(d["predicted_taxon"])
-        elif g == "UNFAMILIAR_BIOLOGICAL":
-            bs["unfamiliar_count"] += 1
-        elif g == "AMBIGUOUS":
-            bs["ambiguous_count"] += 1
+        try:
+            elev = float(d["elevation_m"])
+        except (TypeError, ValueError):
+            elev = None
+        if elev is not None and math.isfinite(elev) and elev >= 0:
+            b_lbl = next((lbl for lbl, lo, hi in bands_def if lo <= elev < hi), ">2000m")
+            bs = band_stats[b_lbl]
+            if g == "KNOWN_SPECIES":
+                bs["known_count"] += 1
+                if d["predicted_taxon"]:
+                    bs["taxa"].add(d["predicted_taxon"])
+            elif g == "UNFAMILIAR_BIOLOGICAL":
+                bs["unfamiliar_count"] += 1
+            elif g == "AMBIGUOUS":
+                bs["ambiguous_count"] += 1
+            else:
+                bs["noise_count"] += 1
         else:
-            bs["noise_count"] += 1
+            bs = None
 
         if d["gate_substatus"] in ("KNOWN_WITH_ECOLOGICAL_ANOMALY", "ANTHROPOGENIC_THREAT") or g == "UNFAMILIAR_BIOLOGICAL":
-            if d["gate_substatus"] == "KNOWN_WITH_ECOLOGICAL_ANOMALY":
+            if d["gate_substatus"] == "KNOWN_WITH_ECOLOGICAL_ANOMALY" and bs is not None:
                 bs["anomaly_count"] += 1
             anomalies.append(
                 {
@@ -519,7 +565,10 @@ def api_analytics_ecology(site_id: str | None = None) -> dict[str, Any]:
             key = (guild, int(d["captured_hour"]))
             diel_counts[key] = diel_counts.get(key, 0) + 1
 
-    sites = conn.execute("SELECT * FROM site_baselines").fetchall()
+    if site_id:
+        sites = conn.execute("SELECT * FROM site_baselines WHERE site_id = ?", (site_id,)).fetchall()
+    else:
+        sites = conn.execute("SELECT * FROM site_baselines").fetchall()
     site_metrics = []
     for s in sites:
         sid = s["site_id"]
@@ -614,7 +663,7 @@ async def api_run_eval(req: EvalRunRequest) -> dict[str, Any]:
 
 
 @router.get("/eval/results")
-def api_get_eval_results(history_limit: int = 10) -> dict[str, Any]:
+def api_get_eval_results(history_limit: int = Query(default=10, ge=1, le=500)) -> dict[str, Any]:
     conn = get_connection()
     rows = conn.execute(
         "SELECT * FROM benchmark_history ORDER BY created_at DESC LIMIT ?",
@@ -655,11 +704,27 @@ def api_register_prototype(req: RegisterPrototypeRequest) -> dict[str, Any]:
     with transaction() as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO species_reference (
+            INSERT INTO species_reference (
                 taxon_id, scientific_name, common_name, taxonomic_order, taxonomic_family,
                 taxonomic_genus, elevation_min_m, elevation_max_m, habitats_json, diel_pattern,
                 source_origin, audio_proto_vec, vision_proto_vec, is_held_out, is_threat_class, prototype_version
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'hot_swap_admin', ?, ?, 0, ?, 1)
+            ON CONFLICT(taxon_id) DO UPDATE SET
+                scientific_name = excluded.scientific_name,
+                common_name = excluded.common_name,
+                taxonomic_order = excluded.taxonomic_order,
+                taxonomic_family = excluded.taxonomic_family,
+                taxonomic_genus = excluded.taxonomic_genus,
+                elevation_min_m = excluded.elevation_min_m,
+                elevation_max_m = excluded.elevation_max_m,
+                habitats_json = excluded.habitats_json,
+                diel_pattern = excluded.diel_pattern,
+                source_origin = excluded.source_origin,
+                audio_proto_vec = excluded.audio_proto_vec,
+                vision_proto_vec = excluded.vision_proto_vec,
+                is_held_out = excluded.is_held_out,
+                is_threat_class = excluded.is_threat_class,
+                prototype_version = species_reference.prototype_version + 1
             """,
             (
                 req.taxon_id,
@@ -677,6 +742,10 @@ def api_register_prototype(req: RegisterPrototypeRequest) -> dict[str, Any]:
                 int(req.is_threat_class),
             ),
         )
+        ver_row = conn.execute(
+            "SELECT prototype_version FROM species_reference WHERE taxon_id = ?",
+            (req.taxon_id,),
+        ).fetchone()
     return {
         "taxon_id": req.taxon_id,
         "scientific_name": req.scientific_name,
@@ -686,7 +755,7 @@ def api_register_prototype(req: RegisterPrototypeRequest) -> dict[str, Any]:
         "has_vision_proto": True,
         "is_held_out": False,
         "is_threat_class": req.is_threat_class,
-        "prototype_version": 1,
+        "prototype_version": int(ver_row["prototype_version"]) if ver_row else 1,
     }
 
 

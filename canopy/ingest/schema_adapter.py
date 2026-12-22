@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
@@ -80,10 +81,30 @@ def _resolve_col_map(columns: list[str], custom_mapping: dict[str, str] | None =
     return resolved
 
 
+def _is_missing(val: Any) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, (list, dict, tuple, set)):
+        return False
+    try:
+        res = pd.isna(val)
+        return bool(res) if isinstance(res, (bool, np.bool_)) else False
+    except (TypeError, ValueError):
+        return False
+
+
+def _to_native_scalar(val: Any) -> Any:
+    if isinstance(val, pd.Timestamp):
+        return val.isoformat()
+    if isinstance(val, np.generic):
+        return val.item()
+    return val
+
+
 def _resolve_media_path(raw_val: Any, base_dir: Path | None) -> str | None:
-    if raw_val is None or (isinstance(raw_val, float) and pd.isna(raw_val)):
+    if _is_missing(raw_val):
         return None
-    s = str(raw_val).strip()
+    s = str(_to_native_scalar(raw_val)).strip()
     if not s or s.lower() in {"none", "null", "nan", "na"}:
         return None
     p = Path(s)
@@ -96,7 +117,7 @@ def _resolve_media_path(raw_val: Any, base_dir: Path | None) -> str | None:
         matches = list(base_dir.rglob(p.name))
         if matches:
             return str(matches[0].resolve())
-    return s
+    return None
 
 
 def load_tabular_file(path: Path) -> pd.DataFrame:
@@ -155,8 +176,10 @@ def normalize_records(
         }
         for canon, src_col in col_map.items():
             val = row.get(src_col)
-            if isinstance(val, float) and pd.isna(val):
+            if _is_missing(val):
                 val = None
+            else:
+                val = _to_native_scalar(val)
             rec[canon] = val
 
         if not rec["obs_id"]:
@@ -173,10 +196,9 @@ def normalize_records(
             if col in mapped_cols:
                 continue
             val = row.get(col)
-            if isinstance(val, float) and pd.isna(val):
+            if _is_missing(val):
                 continue
-            if val is None:
-                continue
+            val = _to_native_scalar(val)
             key_l = str(col).strip().lower()
             if key_l in TABULAR_ACOUSTIC_KEYS or key_l.startswith("mfcc") or isinstance(val, (int, float, bool, str)):
                 tab_feats[str(col)] = val

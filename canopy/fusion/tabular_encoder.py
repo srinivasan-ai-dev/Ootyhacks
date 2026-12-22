@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -18,7 +19,9 @@ def extract_tabular_signals(tabular_features: dict[str, Any] | None) -> dict[str
         for k in keys:
             if k in low_map and low_map[k] is not None:
                 try:
-                    return float(low_map[k])
+                    val = float(low_map[k])
+                    if math.isfinite(val):
+                        return val
                 except (TypeError, ValueError):
                     pass
         return None
@@ -42,7 +45,10 @@ def extract_tabular_signals(tabular_features: dict[str, Any] | None) -> dict[str
     mfccs = [
         float(low_map[k])
         for k in sorted(low_map.keys())
-        if k.startswith("mfcc") and isinstance(low_map[k], (int, float))
+        if k.startswith("mfcc")
+        and isinstance(low_map[k], (int, float))
+        and not isinstance(low_map[k], bool)
+        and math.isfinite(float(low_map[k]))
     ]
 
     has_ac = any(v is not None for v in (snr_db, ndsi, aci, f_min, f_max, centroid)) or len(mfccs) > 0

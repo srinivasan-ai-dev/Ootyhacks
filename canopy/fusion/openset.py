@@ -219,6 +219,8 @@ def evaluate_4way_gate(
         s_max < CONFIG.tau_novel or ood_distance > d_95 or conformal_size == 0
     ):
         gate_status = "UNFAMILIAR_BIOLOGICAL"
+        if fusion.get("conflict_type") == "ASYMMETRIC_DEGRADATION":
+            gate_substatus = "ASYMMETRIC_DEGRADATION"
         backoff_chain, deepest_backoff = run_taxonomic_backoff(vision_emb, audio_emb, taxonomic_anchors)
         if deepest_backoff is None:
             backoff_label = "No close taxonomic relative above threshold"
@@ -239,15 +241,12 @@ def evaluate_4way_gate(
     elif (
         max(alpha_a, alpha_v) < 0.35
         or bio_purity < CONFIG.bio_purity_floor
-        or fusion["conflict_type"] == "CLEAN_CO_OCCURRENCE"
         or (CONFIG.tau_novel <= s_max < CONFIG.tau_known)
         or margin < CONFIG.delta_margin
         or conformal_size >= 2
     ):
         gate_status = "AMBIGUOUS"
-        if fusion["conflict_type"] == "CLEAN_CO_OCCURRENCE":
-            gate_substatus = "CLEAN_CO_OCCURRENCE"
-        elif fusion["conflict_type"] == "ASYMMETRIC_DEGRADATION":
+        if fusion["conflict_type"] == "ASYMMETRIC_DEGRADATION":
             gate_substatus = "ASYMMETRIC_DEGRADATION"
         backoff_chain, deepest_backoff = run_taxonomic_backoff(vision_emb, audio_emb, taxonomic_anchors)
         confidence = round(float(max(0.20, min(0.72, s_max * max(alpha_a, alpha_v)))), 4)
@@ -279,6 +278,13 @@ def evaluate_4way_gate(
                 f"Verified known species '{predicted_common}' ({predicted_taxon}): "
                 f"S_max={s_max:.2f} >= {CONFIG.tau_known:.2f}, margin={margin:.2f}, OOD={ood_distance:.2f} <= {d_95:.2f}."
             )
+
+    if is_threat and gate_status != "KNOWN_SPECIES" and gate_substatus != "ANTHROPOGENIC_THREAT":
+        gate_substatus = "ANTHROPOGENIC_THREAT"
+        rationale.append(
+            f"Anthropogenic threat alert triggered (yamnet_threat={yamnet_threat:.2f}, "
+            f"vision_human_vehicle={vision_threat})."
+        )
 
     return {
         "gate_status": gate_status,

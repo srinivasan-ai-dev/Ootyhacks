@@ -83,19 +83,44 @@ def load_audio_safe(
                 sr = int(audio_stream.rate or 16000)
                 total_samples = 0
                 limit = int(max_duration_s * sr)
-                for frame in container.decode(audio_stream):
-                    arr = frame.to_ndarray()
+                resampler = None
+                try:
+                    from av.audio.resampler import AudioResampler
+
+                    resampler = AudioResampler(format="flt", layout="mono", rate=sr)
+                except Exception:
+                    resampler = None
+
+                def _append_frame(frm: Any) -> bool:
+                    nonlocal total_samples
+                    arr = frm.to_ndarray()
                     if arr.ndim == 2:
                         arr = np.mean(arr, axis=0)
                     arr = arr.astype(np.float32)
-                    if np.issubdtype(frame.format.packed_dtype if hasattr(frame.format, "packed_dtype") else np.float32, np.integer):
-                        pass
-                    if np.max(np.abs(arr)) > 2.0:
+                    if arr.size == 0:
+                        return False
+                    if resampler is None and float(np.max(np.abs(arr))) > 2.0:
                         arr = arr / 32768.0
                     chunks.append(arr)
                     total_samples += arr.shape[0]
-                    if total_samples >= limit:
+                    return total_samples >= limit
+
+                done = False
+                for frame in container.decode(audio_stream):
+                    if resampler is not None:
+                        for of in resampler.resample(frame):
+                            if _append_frame(of):
+                                done = True
+                                break
+                    else:
+                        if _append_frame(frame):
+                            done = True
+                    if done:
                         break
+                if resampler is not None and not done:
+                    for of in resampler.resample(None):
+                        if _append_frame(of):
+                            break
             if chunks:
                 y = np.concatenate(chunks)[:limit].astype(np.float32)
         except Exception:
