@@ -1,0 +1,32 @@
+# Secrets & local runtime config (NEVER commit!)
+.env
+*.key
+*.pem
+
+# Virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Node / Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# Large datasets, DBs & model binaries (tracked via lightweight manifests instead)
+data/raw/
+data/cache/
+data/canopy.db*
+data/stress_test/
+data/midnight_drop/
+data/adaption_work/
+models_cache/*.onnx
+models_cache/*.bin
+models_cache/*.safetensors
+models_cache/*.pt
+models_cache/*.tgz
+models_cache/*.gguf
+dist/
+*.log
+

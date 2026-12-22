@@ -1,0 +1,22 @@
+{
+  "artifacts": {
+    "yamnet.onnx": {
+      "present": true,
+      "size_bytes": 16093355,
+      "sha256": "d3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e"
+    },
+    "yamnet_class_map.csv": {
+      "present": true,
+      "size_bytes": 14096,
+      "sha256": "cdf24d193e196d9e95912a2667051ae203e92a2ba09449218ccb40ef787c6df2"
+    },
+    "yolov8n.onnx": {
+      "present": true,
+      "size_bytes": 12834838,
+      "sha256": "65158dad735be799c2466fa15e260c09558080bd530b42a8d0c3d1b419afd8b5"
+    },
+    "imageomics/bioclip": {
+      "present": true
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "receipt_version": "1.0",
+  "run_id": "run_autoscientist_20261219165316_e17466",
+  "run_type": "autoscientist",
+  "dataset_id": "e026d3a9-5853-4566-9e1b-4029b0633106",
+  "model_id": "350d27fb-330e-4d12-8041-9833aadb19e6",
+  "base_model": "google/gemma-3-4b-pt",
+  "training_method": "instruction",
+  "purpose": "Custom CANOPY-EcoReasoner Fine-Tuning (Open-Set Adjudication & QA)",
+  "row_count": 1080,
+  "score_before": null,
+  "score_after": null,
+  "grade_before": null,
+  "grade_after": null,
+  "improvement_percent": null,
+  "percentile_after": null,
+  "target_win_rate": 0.75,
+  "achieved_win_rate": 0.6974,
+  "credits_used": 0.0,
+  "artifact_path": "autoscientist:350d27fb-330e-4d12-8041-9833aadb19e6",
+  "extra": {
+    "status": "succeeded"
+  },
+  "timestamp": "2026-12-19T16:53:16Z"
+}

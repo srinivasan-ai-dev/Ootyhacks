@@ -1,0 +1,23 @@
+{
+  "receipt_version": "1.0",
+  "run_id": "run_stack_deploy_20261219165317_f42673",
+  "run_type": "stack_deploy",
+  "dataset_id": "c7511bfe-5cef-454d-a3f9-e97f54885dc9",
+  "model_id": "stack:canopy-ecoreasoner-eval",
+  "base_model": null,
+  "training_method": null,
+  "purpose": "Grounded Frozen Evaluation Stack (self_improvement=False, agentic_memory=False)",
+  "row_count": 0,
+  "score_before": null,
+  "score_after": null,
+  "grade_before": null,
+  "grade_after": null,
+  "improvement_percent": null,
+  "percentile_after": null,
+  "target_win_rate": null,
+  "achieved_win_rate": null,
+  "credits_used": 0.0,
+  "artifact_path": "stack:canopy-ecoreasoner-eval",
+  "extra": {},
+  "timestamp": "2026-12-19T16:53:17Z"
+}

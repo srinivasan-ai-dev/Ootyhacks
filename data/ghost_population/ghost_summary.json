@@ -1,0 +1,1053 @@
+{
+  "mission": "PS2_12H_BONUS_THE_GHOST_POPULATION",
+  "generated_at": "2026-12-22T15:40:06Z",
+  "latency_ms": 7635.9,
+  "n_bootstrap": 5,
+  "n_cv_folds": 5,
+  "cleaning_audit": {
+    "sites_raw": 120,
+    "sites_clean": 120,
+    "species_clean": 10,
+    "habitat_raw": 492,
+    "habitat_clean": 480,
+    "habitat_dups_removed": 12,
+    "habitat_case_fixed": 25,
+    "habitat_oob_clamped": 16,
+    "habitat_nulls_imputed": 44,
+    "surveys_raw": 5864,
+    "surveys_clean": 5760,
+    "surveys_dups_removed": 104,
+    "surveys_case_fixed": 548,
+    "surveys_dead_zero_effort": 462,
+    "surveys_effort_clamped": 34,
+    "surveys_oob_clamped": 110,
+    "surveys_nulls_imputed": 478,
+    "detector_raw": 58637,
+    "detector_clean": 57600,
+    "detector_dups_removed": 1037,
+    "detector_case_fixed": 1395,
+    "detector_bool_strings_fixed": 211,
+    "detector_percent_scores_fixed": 260,
+    "detector_scores_clamped": 195,
+    "detector_neg_events_clamped": 135,
+    "detector_missing_y_on_active": 271,
+    "unmatched_detector_keys": 0,
+    "cal_sites_count": 60,
+    "blind_sites_count": 60,
+    "ref_occupancy_rows": 2400
+  },
+  "firmware_shift": {
+    "F1": {
+      "tpr": 0.2423,
+      "fpr": 0.0384,
+      "count": 19126
+    },
+    "F2": {
+      "tpr": 0.2944,
+      "fpr": 0.0885,
+      "count": 7307
+    }
+  },
+  "cv_metrics": {
+    "naive_ever_detected": {
+      "brier": 0.2562,
+      "log_loss": 2.9502,
+      "roc_auc": 0.7448,
+      "ece": 0.2562,
+      "local_loss_auc": 0.6605,
+      "region_wave_mae": 0.1829,
+      "species_wave_mae": 0.1913
+    },
+    "static_royle_link": {
+      "brier": 0.0973,
+      "log_loss": 0.3121,
+      "roc_auc": 0.9354,
+      "ece": 0.0165,
+      "local_loss_auc": 0.9044,
+      "region_wave_mae": 0.0209,
+      "species_wave_mae": 0.0715
+    },
+    "static_royle_link_plus_habitat": {
+      "brier": 0.0874,
+      "log_loss": 0.2812,
+      "roc_auc": 0.9497,
+      "ece": 0.0194,
+      "local_loss_auc": 0.9219,
+      "region_wave_mae": 0.0085,
+      "species_wave_mae": 0.0231
+    },
+    "dynamic_hmm_royle_link": {
+      "brier": 0.0636,
+      "log_loss": 0.2062,
+      "roc_auc": 0.9741,
+      "ece": 0.0272,
+      "local_loss_auc": 0.9534,
+      "region_wave_mae": 0.0121,
+      "species_wave_mae": 0.0183
+    }
+  },
+  "region_trends": [
+    {
+      "scope": "BLIND",
+      "region": "CENTRAL",
+      "waves": {
+        "W0": {
+          "naive": 0.7,
+          "corrected": 0.5834,
+          "ci90_lo": 0.5615,
+          "ci90_hi": 0.6074,
+          "f2_fraction": 0.0,
+          "mean_active_min": 110.8
+        },
+        "W1": {
+          "naive": 0.72,
+          "corrected": 0.5871,
+          "ci90_lo": 0.5626,
+          "ci90_hi": 0.6106,
+          "f2_fraction": 0.0,
+          "mean_active_min": 110.1
+        },
+        "W2": {
+          "naive": 0.72,
+          "corrected": 0.4902,
+          "ci90_lo": 0.4577,
+          "ci90_hi": 0.5225,
+          "f2_fraction": 0.326,
+          "mean_active_min": 59.3
+        },
+        "W3": {
+          "naive": 0.64,
+          "corrected": 0.4591,
+          "ci90_lo": 0.4215,
+          "ci90_hi": 0.4961,
+          "f2_fraction": 0.322,
+          "mean_active_min": 57.9
+        }
+      },
+      "naive_delta": -0.06,
+      "corrected_delta": -0.1243,
+      "bias_shift": 0.0643,
+      "mean_local_loss_prob": 0.2406,
+      "diagnosis": "GENUINE_DECLINE"
+    },
+    {
+      "scope": "BLIND",
+      "region": "NORTH",
+      "waves": {
+        "W0": {
+          "naive": 0.695,
+          "corrected": 0.541,
+          "ci90_lo": 0.5165,
+          "ci90_hi": 0.5648,
+          "f2_fraction": 0.0,
+          "mean_active_min": 110.4
+        },
+        "W1": {
+          "naive": 0.68,
+          "corrected": 0.5335,
+          "ci90_lo": 0.5114,
+          "ci90_hi": 0.5569,
+          "f2_fraction": 0.0,
+          "mean_active_min": 113.0
+        },
+        "W2": {
+          "naive": 0.59,
+          "corrected": 0.4829,
+          "ci90_lo": 0.4502,
+          "ci90_hi": 0.5168,
+          "f2_fraction": 0.368,
+          "mean_active_min": 69.6
+        },
+        "W3": {
+          "naive": 0.53,
+          "corrected": 0.4504,
+          "ci90_lo": 0.4075,
+          "ci90_hi": 0.4954,
+          "f2_fraction": 0.347,
+          "mean_active_min": 72.2
+        }
+      },
+      "naive_delta": -0.165,
+      "corrected_delta": -0.0906,
+      "bias_shift": -0.0744,
+      "mean_local_loss_prob": 0.196,
+      "diagnosis": "GENUINE_DECLINE"
+    },
+    {
+      "scope": "BLIND",
+      "region": "SOUTH",
+      "waves": {
+        "W0": {
+          "naive": 0.665,
+          "corrected": 0.547,
+          "ci90_lo": 0.5293,
+          "ci90_hi": 0.5661,
+          "f2_fraction": 0.0,
+          "mean_active_min": 113.6
+        },
+        "W1": {
+          "naive": 0.625,
+          "corrected": 0.5387,
+          "ci90_lo": 0.5189,
+          "ci90_hi": 0.56,
+          "f2_fraction": 0.0,
+          "mean_active_min": 115.6
+        },
+        "W2": {
+          "naive": 0.88,
+          "corrected": 0.5339,
+          "ci90_lo": 0.5095,
+          "ci90_hi": 0.5595,
+          "f2_fraction": 1.0,
+          "mean_active_min": 121.2
+        },
+        "W3": {
+          "naive": 0.78,
+          "corrected": 0.5052,
+          "ci90_lo": 0.4775,
+          "ci90_hi": 0.5363,
+          "f2_fraction": 1.0,
+          "mean_active_min": 119.3
+        }
+      },
+      "naive_delta": 0.115,
+      "corrected_delta": -0.0418,
+      "bias_shift": 0.1568,
+      "mean_local_loss_prob": 0.1758,
+      "diagnosis": "FALSE_INCREASE_MIRAGE"
+    },
+    {
+      "scope": "ALL_120_SITES",
+      "region": "CENTRAL",
+      "waves": {
+        "W0": {
+          "naive": 0.7075,
+          "corrected": 0.5499,
+          "ci90_lo": 0.5241,
+          "ci90_hi": 0.5776,
+          "f2_fraction": 0.0,
+          "mean_active_min": 112.2
+        },
+        "W1": {
+          "naive": 0.6875,
+          "corrected": 0.5414,
+          "ci90_lo": 0.5143,
+          "ci90_hi": 0.5694,
+          "f2_fraction": 0.0,
+          "mean_active_min": 110.7
+        },
+        "W2": {
+          "naive": 0.6975,
+          "corrected": 0.4677,
+          "ci90_lo": 0.432,
+          "ci90_hi": 0.5044,
+          "f2_fraction": 0.316,
+          "mean_active_min": 58.6
+        },
+        "W3": {
+          "naive": 0.6375,
+          "corrected": 0.4348,
+          "ci90_lo": 0.3932,
+          "ci90_hi": 0.4772,
+          "f2_fraction": 0.337,
+          "mean_active_min": 57.2
+        }
+      },
+      "naive_delta": -0.07,
+      "corrected_delta": -0.1151,
+      "bias_shift": 0.0451,
+      "mean_local_loss_prob": 0.2262,
+      "diagnosis": "GENUINE_DECLINE"
+    },
+    {
+      "scope": "ALL_120_SITES",
+      "region": "NORTH",
+      "waves": {
+        "W0": {
+          "naive": 0.6625,
+          "corrected": 0.5121,
+          "ci90_lo": 0.4864,
+          "ci90_hi": 0.5387,
+          "f2_fraction": 0.0,
+          "mean_active_min": 111.6
+        },
+        "W1": {
+          "naive": 0.67,
+          "corrected": 0.5087,
+          "ci90_lo": 0.4832,
+          "ci90_hi": 0.5355,
+          "f2_fraction": 0.0,
+          "mean_active_min": 114.4
+        },
+        "W2": {
+          "naive": 0.5825,
+          "corrected": 0.4651,
+          "ci90_lo": 0.4237,
+          "ci90_hi": 0.5081,
+          "f2_fraction": 0.361,
+          "mean_active_min": 70.1
+        },
+        "W3": {
+          "naive": 0.5525,
+          "corrected": 0.448,
+          "ci90_lo": 0.3953,
+          "ci90_hi": 0.5025,
+          "f2_fraction": 0.343,
+          "mean_active_min": 72.4
+        }
+      },
+      "naive_delta": -0.11,
+      "corrected_delta": -0.0641,
+      "bias_shift": -0.0459,
+      "mean_local_loss_prob": 0.1787,
+      "diagnosis": "FALSE_DECLINE_EFFORT_DROP"
+    },
+    {
+      "scope": "ALL_120_SITES",
+      "region": "SOUTH",
+      "waves": {
+        "W0": {
+          "naive": 0.6625,
+          "corrected": 0.539,
+          "ci90_lo": 0.5153,
+          "ci90_hi": 0.5643,
+          "f2_fraction": 0.0,
+          "mean_active_min": 113.6
+        },
+        "W1": {
+          "naive": 0.68,
+          "corrected": 0.5414,
+          "ci90_lo": 0.5122,
+          "ci90_hi": 0.5717,
+          "f2_fraction": 0.0,
+          "mean_active_min": 114.9
+        },
+        "W2": {
+          "naive": 0.8575,
+          "corrected": 0.5328,
+          "ci90_lo": 0.5056,
+          "ci90_hi": 0.5608,
+          "f2_fraction": 1.0,
+          "mean_active_min": 121.3
+        },
+        "W3": {
+          "naive": 0.795,
+          "corrected": 0.5166,
+          "ci90_lo": 0.4805,
+          "ci90_hi": 0.5546,
+          "f2_fraction": 1.0,
+          "mean_active_min": 119.5
+        }
+      },
+      "naive_delta": 0.1325,
+      "corrected_delta": -0.0224,
+      "bias_shift": 0.1549,
+      "mean_local_loss_prob": 0.1598,
+      "diagnosis": "FALSE_INCREASE_MIRAGE"
+    },
+    {
+      "scope": "CAL_OOF",
+      "region": "CENTRAL",
+      "waves": {
+        "W0": {
+          "naive": 0.715,
+          "corrected": 0.5165,
+          "ci90_lo": 0.4867,
+          "ci90_hi": 0.5477,
+          "f2_fraction": 0.0,
+          "mean_active_min": 113.6
+        },
+        "W1": {
+          "naive": 0.655,
+          "corrected": 0.4958,
+          "ci90_lo": 0.466,
+          "ci90_hi": 0.5281,
+          "f2_fraction": 0.0,
+          "mean_active_min": 111.4
+        },
+        "W2": {
+          "naive": 0.675,
+          "corrected": 0.4452,
+          "ci90_lo": 0.4064,
+          "ci90_hi": 0.4863,
+          "f2_fraction": 0.306,
+          "mean_active_min": 57.9
+        },
+        "W3": {
+          "naive": 0.635,
+          "corrected": 0.4105,
+          "ci90_lo": 0.3648,
+          "ci90_hi": 0.4584,
+          "f2_fraction": 0.352,
+          "mean_active_min": 56.4
+        }
+      },
+      "naive_delta": -0.08,
+      "corrected_delta": -0.106,
+      "bias_shift": 0.026,
+      "mean_local_loss_prob": 0.2118,
+      "diagnosis": "GENUINE_DECLINE"
+    },
+    {
+      "scope": "CAL_OOF",
+      "region": "NORTH",
+      "waves": {
+        "W0": {
+          "naive": 0.63,
+          "corrected": 0.4832,
+          "ci90_lo": 0.4563,
+          "ci90_hi": 0.5125,
+          "f2_fraction": 0.0,
+          "mean_active_min": 112.7
+        },
+        "W1": {
+          "naive": 0.66,
+          "corrected": 0.4839,
+          "ci90_lo": 0.4549,
+          "ci90_hi": 0.5141,
+          "f2_fraction": 0.0,
+          "mean_active_min": 115.7
+        },
+        "W2": {
+          "naive": 0.575,
+          "corrected": 0.4473,
+          "ci90_lo": 0.3971,
+          "ci90_hi": 0.4995,
+          "f2_fraction": 0.355,
+          "mean_active_min": 70.7
+        },
+        "W3": {
+          "naive": 0.575,
+          "corrected": 0.4455,
+          "ci90_lo": 0.3831,
+          "ci90_hi": 0.5096,
+          "f2_fraction": 0.339,
+          "mean_active_min": 72.6
+        }
+      },
+      "naive_delta": -0.055,
+      "corrected_delta": -0.0377,
+      "bias_shift": -0.0173,
+      "mean_local_loss_prob": 0.1615,
+      "diagnosis": "STABLE"
+    },
+    {
+      "scope": "CAL_OOF",
+      "region": "SOUTH",
+      "waves": {
+        "W0": {
+          "naive": 0.66,
+          "corrected": 0.531,
+          "ci90_lo": 0.5012,
+          "ci90_hi": 0.5624,
+          "f2_fraction": 0.0,
+          "mean_active_min": 113.5
+        },
+        "W1": {
+          "naive": 0.735,
+          "corrected": 0.5441,
+          "ci90_lo": 0.5054,
+          "ci90_hi": 0.5835,
+          "f2_fraction": 0.0,
+          "mean_active_min": 114.2
+        },
+        "W2": {
+          "naive": 0.835,
+          "corrected": 0.5317,
+          "ci90_lo": 0.5018,
+          "ci90_hi": 0.5622,
+          "f2_fraction": 1.0,
+          "mean_active_min": 121.4
+        },
+        "W3": {
+          "naive": 0.81,
+          "corrected": 0.528,
+          "ci90_lo": 0.4835,
+          "ci90_hi": 0.573,
+          "f2_fraction": 1.0,
+          "mean_active_min": 119.7
+        }
+      },
+      "naive_delta": 0.15,
+      "corrected_delta": -0.003,
+      "bias_shift": 0.153,
+      "mean_local_loss_prob": 0.1439,
+      "diagnosis": "FALSE_INCREASE_MIRAGE"
+    }
+  ],
+  "species_trends": [
+    {
+      "species_id": "SP01",
+      "guild": "canopy_bird",
+      "conservation_weight": 3,
+      "w0_naive": 0.7,
+      "w3_naive": 0.5,
+      "naive_delta": -0.2,
+      "w0_corrected": 0.5255,
+      "w3_corrected": 0.1598,
+      "w3_ci90_lo": 0.1293,
+      "w3_ci90_hi": 0.1924,
+      "corrected_delta": -0.3657,
+      "expected_blind_losses": 26.11,
+      "expected_blind_gains": 4.21,
+      "mean_local_loss_prob": 0.4351,
+      "mean_local_gain_prob": 0.0702,
+      "diagnosis": "GHOST_DECLINE_UNDERREPORTED"
+    },
+    {
+      "species_id": "SP03",
+      "guild": "amphibian",
+      "conservation_weight": 2,
+      "w0_naive": 0.7667,
+      "w3_naive": 0.4667,
+      "naive_delta": -0.3,
+      "w0_corrected": 0.7164,
+      "w3_corrected": 0.3876,
+      "w3_ci90_lo": 0.3418,
+      "w3_ci90_hi": 0.4398,
+      "corrected_delta": -0.3289,
+      "expected_blind_losses": 23.65,
+      "expected_blind_gains": 3.74,
+      "mean_local_loss_prob": 0.3942,
+      "mean_local_gain_prob": 0.0624,
+      "diagnosis": "GENUINE_DECLINE"
+    },
+    {
+      "species_id": "SP07",
+      "guild": "ground_mammal",
+      "conservation_weight": 4,
+      "w0_naive": 0.6333,
+      "w3_naive": 0.6,
+      "naive_delta": -0.0333,
+      "w0_corrected": 0.3978,
+      "w3_corrected": 0.2013,
+      "w3_ci90_lo": 0.1704,
+      "w3_ci90_hi": 0.235,
+      "corrected_delta": -0.1966,
+      "expected_blind_losses": 19.65,
+      "expected_blind_gains": 7.41,
+      "mean_local_loss_prob": 0.3275,
+      "mean_local_gain_prob": 0.1236,
+      "diagnosis": "GHOST_DECLINE_UNDERREPORTED"
+    },
+    {
+      "species_id": "SP05",
+      "guild": "understory_bird",
+      "conservation_weight": 2,
+      "w0_naive": 0.5333,
+      "w3_naive": 0.5167,
+      "naive_delta": -0.0167,
+      "w0_corrected": 0.3164,
+      "w3_corrected": 0.1929,
+      "w3_ci90_lo": 0.1784,
+      "w3_ci90_hi": 0.2103,
+      "corrected_delta": -0.1235,
+      "expected_blind_losses": 14.74,
+      "expected_blind_gains": 7.16,
+      "mean_local_loss_prob": 0.2457,
+      "mean_local_gain_prob": 0.1193,
+      "diagnosis": "GHOST_DECLINE_UNDERREPORTED"
+    },
+    {
+      "species_id": "SP02",
+      "guild": "ground_mammal",
+      "conservation_weight": 1,
+      "w0_naive": 0.8167,
+      "w3_naive": 0.7333,
+      "naive_delta": -0.0833,
+      "w0_corrected": 0.7627,
+      "w3_corrected": 0.7152,
+      "w3_ci90_lo": 0.67,
+      "w3_ci90_hi": 0.7662,
+      "corrected_delta": -0.0476,
+      "expected_blind_losses": 6.43,
+      "expected_blind_gains": 3.63,
+      "mean_local_loss_prob": 0.1071,
+      "mean_local_gain_prob": 0.0605,
+      "diagnosis": "FALSE_DECLINE_EFFORT_DROP"
+    },
+    {
+      "species_id": "SP08",
+      "guild": "amphibian",
+      "conservation_weight": 2,
+      "w0_naive": 0.85,
+      "w3_naive": 0.8167,
+      "naive_delta": -0.0333,
+      "w0_corrected": 0.8135,
+      "w3_corrected": 0.7885,
+      "w3_ci90_lo": 0.7628,
+      "w3_ci90_hi": 0.8109,
+      "corrected_delta": -0.025,
+      "expected_blind_losses": 4.37,
+      "expected_blind_gains": 2.94,
+      "mean_local_loss_prob": 0.0728,
+      "mean_local_gain_prob": 0.0491,
+      "diagnosis": "STABLE"
+    },
+    {
+      "species_id": "SP09",
+      "guild": "nocturnal_mammal",
+      "conservation_weight": 3,
+      "w0_naive": 0.5333,
+      "w3_naive": 0.5667,
+      "naive_delta": 0.0333,
+      "w0_corrected": 0.3512,
+      "w3_corrected": 0.3303,
+      "w3_ci90_lo": 0.2895,
+      "w3_ci90_hi": 0.3697,
+      "corrected_delta": -0.021,
+      "expected_blind_losses": 10.95,
+      "expected_blind_gains": 9.91,
+      "mean_local_loss_prob": 0.1825,
+      "mean_local_gain_prob": 0.1652,
+      "diagnosis": "STABLE"
+    },
+    {
+      "species_id": "SP06",
+      "guild": "canopy_bird",
+      "conservation_weight": 1,
+      "w0_naive": 0.7167,
+      "w3_naive": 0.8,
+      "naive_delta": 0.0833,
+      "w0_corrected": 0.6978,
+      "w3_corrected": 0.6893,
+      "w3_ci90_lo": 0.6434,
+      "w3_ci90_hi": 0.7294,
+      "corrected_delta": -0.0084,
+      "expected_blind_losses": 8.86,
+      "expected_blind_gains": 8.98,
+      "mean_local_loss_prob": 0.1476,
+      "mean_local_gain_prob": 0.1496,
+      "diagnosis": "FALSE_INCREASE_MIRAGE"
+    },
+    {
+      "species_id": "SP10",
+      "guild": "understory_bird",
+      "conservation_weight": 1,
+      "w0_naive": 0.8167,
+      "w3_naive": 0.8,
+      "naive_delta": -0.0167,
+      "w0_corrected": 0.6232,
+      "w3_corrected": 0.7035,
+      "w3_ci90_lo": 0.6773,
+      "w3_ci90_hi": 0.7307,
+      "corrected_delta": 0.0803,
+      "expected_blind_losses": 4.15,
+      "expected_blind_gains": 8.75,
+      "mean_local_loss_prob": 0.0691,
+      "mean_local_gain_prob": 0.1458,
+      "diagnosis": "MASKED_RECOVERY"
+    },
+    {
+      "species_id": "SP04",
+      "guild": "nocturnal_mammal",
+      "conservation_weight": 4,
+      "w0_naive": 0.5,
+      "w3_naive": 0.7,
+      "naive_delta": 0.2,
+      "w0_corrected": 0.3665,
+      "w3_corrected": 0.5472,
+      "w3_ci90_lo": 0.4924,
+      "w3_ci90_hi": 0.6082,
+      "corrected_delta": 0.1807,
+      "expected_blind_losses": 3.59,
+      "expected_blind_gains": 13.85,
+      "mean_local_loss_prob": 0.0598,
+      "mean_local_gain_prob": 0.2308,
+      "diagnosis": "GENUINE_INCREASE"
+    }
+  ],
+  "top_at_risk_blind_sites": [
+    {
+      "site_id": "SITE-100",
+      "region": "CENTRAL",
+      "expected_losses": 4.464,
+      "mean_uncertainty": 0.0478,
+      "mean_w3_occ": 0.328,
+      "mean_bias_gap": 0.5223
+    },
+    {
+      "site_id": "SITE-113",
+      "region": "CENTRAL",
+      "expected_losses": 4.336,
+      "mean_uncertainty": 0.0376,
+      "mean_w3_occ": 0.4508,
+      "mean_bias_gap": 0.1254
+    },
+    {
+      "site_id": "SITE-031",
+      "region": "SOUTH",
+      "expected_losses": 4.325,
+      "mean_uncertainty": 0.0318,
+      "mean_w3_occ": 0.5506,
+      "mean_bias_gap": 0.4494
+    },
+    {
+      "site_id": "SITE-005",
+      "region": "CENTRAL",
+      "expected_losses": 3.654,
+      "mean_uncertainty": 0.024,
+      "mean_w3_occ": 0.3789,
+      "mean_bias_gap": 0.1707
+    },
+    {
+      "site_id": "SITE-067",
+      "region": "SOUTH",
+      "expected_losses": 3.621,
+      "mean_uncertainty": 0.0168,
+      "mean_w3_occ": 0.6277,
+      "mean_bias_gap": 0.0753
+    },
+    {
+      "site_id": "SITE-093",
+      "region": "NORTH",
+      "expected_losses": 3.618,
+      "mean_uncertainty": 0.0345,
+      "mean_w3_occ": 0.2076,
+      "mean_bias_gap": 0.2024
+    },
+    {
+      "site_id": "SITE-073",
+      "region": "CENTRAL",
+      "expected_losses": 3.388,
+      "mean_uncertainty": 0.0052,
+      "mean_w3_occ": 0.0103,
+      "mean_bias_gap": 0.3046
+    },
+    {
+      "site_id": "SITE-098",
+      "region": "CENTRAL",
+      "expected_losses": 3.225,
+      "mean_uncertainty": 0.0263,
+      "mean_w3_occ": 0.1816,
+      "mean_bias_gap": 0.5231
+    },
+    {
+      "site_id": "SITE-015",
+      "region": "NORTH",
+      "expected_losses": 2.973,
+      "mean_uncertainty": 0.0395,
+      "mean_w3_occ": 0.4057,
+      "mean_bias_gap": 0.1508
+    },
+    {
+      "site_id": "SITE-062",
+      "region": "NORTH",
+      "expected_losses": 2.894,
+      "mean_uncertainty": 0.0393,
+      "mean_w3_occ": 0.4678,
+      "mean_bias_gap": 0.414
+    }
+  ],
+  "optimization": {
+    "solver": "scipy.optimize.milp (Exact 0-1 ILP)",
+    "pool_scope": "BLIND_ONLY",
+    "candidate_sites_count": 60,
+    "budget": 30,
+    "min_per_region": 2,
+    "total_cost": 30,
+    "budget_remaining": 0,
+    "sites_selected_count": 21,
+    "region_counts": {
+      "CENTRAL": 5,
+      "NORTH": 9,
+      "SOUTH": 7
+    },
+    "constraints_verified": true,
+    "weights": {
+      "w_uncertainty": 0.4,
+      "w_local_loss": 0.35,
+      "w_bias_gap": 0.25
+    },
+    "total_voi": 143.9149,
+    "expected_local_losses_covered": 41.177,
+    "gain_vs_greedy_pct": 0.0,
+    "gain_vs_random_pct": 111.7,
+    "baselines": {
+      "greedy": {
+        "total_voi": 143.9149,
+        "total_cost": 30,
+        "sites_selected": 21
+      },
+      "random": {
+        "mean_voi": 67.9796,
+        "trials": 200
+      }
+    },
+    "selected_sites": [
+      {
+        "site_id": "SITE-041",
+        "region": "CENTRAL",
+        "elevation_m": 1622,
+        "audit_cost": 1,
+        "voi_score": 8.0343,
+        "voi_per_cost": 8.0343,
+        "uncertainty_component": 0.4885,
+        "loss_risk_component": 0.1477,
+        "bias_gap_component": 0.2469,
+        "mean_w3_occ": 0.7719,
+        "expected_local_losses": 1.477
+      },
+      {
+        "site_id": "SITE-040",
+        "region": "CENTRAL",
+        "elevation_m": 1596,
+        "audit_cost": 1,
+        "voi_score": 6.8815,
+        "voi_per_cost": 6.8815,
+        "uncertainty_component": 0.3421,
+        "loss_risk_component": 0.2837,
+        "bias_gap_component": 0.4198,
+        "mean_w3_occ": 0.2687,
+        "expected_local_losses": 2.837
+      },
+      {
+        "site_id": "SITE-001",
+        "region": "CENTRAL",
+        "elevation_m": 919,
+        "audit_cost": 2,
+        "voi_score": 7.3789,
+        "voi_per_cost": 3.6895,
+        "uncertainty_component": 0.3067,
+        "loss_risk_component": 0.1916,
+        "bias_gap_component": 0.2082,
+        "mean_w3_occ": 0.7894,
+        "expected_local_losses": 1.916
+      },
+      {
+        "site_id": "SITE-074",
+        "region": "CENTRAL",
+        "elevation_m": 1143,
+        "audit_cost": 1,
+        "voi_score": 3.1313,
+        "voi_per_cost": 3.1313,
+        "uncertainty_component": 0.0138,
+        "loss_risk_component": 0.2236,
+        "bias_gap_component": 0.2028,
+        "mean_w3_occ": 0.3979,
+        "expected_local_losses": 2.236
+      },
+      {
+        "site_id": "SITE-063",
+        "region": "CENTRAL",
+        "elevation_m": 716,
+        "audit_cost": 3,
+        "voi_score": 9.0257,
+        "voi_per_cost": 3.0086,
+        "uncertainty_component": 0.4255,
+        "loss_risk_component": 0.277,
+        "bias_gap_component": 0.2596,
+        "mean_w3_occ": 0.4512,
+        "expected_local_losses": 2.77
+      },
+      {
+        "site_id": "SITE-114",
+        "region": "NORTH",
+        "elevation_m": 1491,
+        "audit_cost": 1,
+        "voi_score": 10.2263,
+        "voi_per_cost": 10.2263,
+        "uncertainty_component": 0.478,
+        "loss_risk_component": 0.2871,
+        "bias_gap_component": 0.4107,
+        "mean_w3_occ": 0.5951,
+        "expected_local_losses": 2.871
+      },
+      {
+        "site_id": "SITE-062",
+        "region": "NORTH",
+        "elevation_m": 1071,
+        "audit_cost": 1,
+        "voi_score": 8.9693,
+        "voi_per_cost": 8.9693,
+        "uncertainty_component": 0.4139,
+        "loss_risk_component": 0.2894,
+        "bias_gap_component": 0.414,
+        "mean_w3_occ": 0.4678,
+        "expected_local_losses": 2.894
+      },
+      {
+        "site_id": "SITE-004",
+        "region": "NORTH",
+        "elevation_m": 1882,
+        "audit_cost": 1,
+        "voi_score": 6.7575,
+        "voi_per_cost": 6.7575,
+        "uncertainty_component": 0.4227,
+        "loss_risk_component": 0.1288,
+        "bias_gap_component": 0.2725,
+        "mean_w3_occ": 0.4101,
+        "expected_local_losses": 1.288
+      },
+      {
+        "site_id": "SITE-026",
+        "region": "NORTH",
+        "elevation_m": 654,
+        "audit_cost": 1,
+        "voi_score": 5.9053,
+        "voi_per_cost": 5.9053,
+        "uncertainty_component": 0.2928,
+        "loss_risk_component": 0.0683,
+        "bias_gap_component": 0.3473,
+        "mean_w3_occ": 0.3604,
+        "expected_local_losses": 0.683
+      },
+      {
+        "site_id": "SITE-077",
+        "region": "NORTH",
+        "elevation_m": 1886,
+        "audit_cost": 1,
+        "voi_score": 4.432,
+        "voi_per_cost": 4.432,
+        "uncertainty_component": 0.3148,
+        "loss_risk_component": 0.0999,
+        "bias_gap_component": 0.1752,
+        "mean_w3_occ": 0.6098,
+        "expected_local_losses": 0.999
+      },
+      {
+        "site_id": "SITE-047",
+        "region": "NORTH",
+        "elevation_m": 1203,
+        "audit_cost": 2,
+        "voi_score": 6.5235,
+        "voi_per_cost": 3.2617,
+        "uncertainty_component": 0.4122,
+        "loss_risk_component": 0.2052,
+        "bias_gap_component": 0.2088,
+        "mean_w3_occ": 0.3228,
+        "expected_local_losses": 2.052
+      },
+      {
+        "site_id": "SITE-015",
+        "region": "NORTH",
+        "elevation_m": 809,
+        "audit_cost": 2,
+        "voi_score": 6.3704,
+        "voi_per_cost": 3.1852,
+        "uncertainty_component": 0.2854,
+        "loss_risk_component": 0.2973,
+        "bias_gap_component": 0.1508,
+        "mean_w3_occ": 0.4057,
+        "expected_local_losses": 2.973
+      },
+      {
+        "site_id": "SITE-044",
+        "region": "NORTH",
+        "elevation_m": 695,
+        "audit_cost": 2,
+        "voi_score": 6.3425,
+        "voi_per_cost": 3.1712,
+        "uncertainty_component": 0.22,
+        "loss_risk_component": 0.2483,
+        "bias_gap_component": 0.6701,
+        "mean_w3_occ": 0.0925,
+        "expected_local_losses": 2.483
+      },
+      {
+        "site_id": "SITE-039",
+        "region": "NORTH",
+        "elevation_m": 947,
+        "audit_cost": 2,
+        "voi_score": 6.0232,
+        "voi_per_cost": 3.0116,
+        "uncertainty_component": 0.2438,
+        "loss_risk_component": 0.1403,
+        "bias_gap_component": 0.3307,
+        "mean_w3_occ": 0.389,
+        "expected_local_losses": 1.403
+      },
+      {
+        "site_id": "SITE-088",
+        "region": "SOUTH",
+        "elevation_m": 1446,
+        "audit_cost": 1,
+        "voi_score": 7.1017,
+        "voi_per_cost": 7.1017,
+        "uncertainty_component": 0.2797,
+        "loss_risk_component": 0.1747,
+        "bias_gap_component": 0.3942,
+        "mean_w3_occ": 0.5072,
+        "expected_local_losses": 1.747
+      },
+      {
+        "site_id": "SITE-099",
+        "region": "SOUTH",
+        "elevation_m": 737,
+        "audit_cost": 1,
+        "voi_score": 7.0504,
+        "voi_per_cost": 7.0504,
+        "uncertainty_component": 0.3085,
+        "loss_risk_component": 0.1141,
+        "bias_gap_component": 0.2707,
+        "mean_w3_occ": 0.541,
+        "expected_local_losses": 1.141
+      },
+      {
+        "site_id": "SITE-009",
+        "region": "SOUTH",
+        "elevation_m": 1640,
+        "audit_cost": 1,
+        "voi_score": 6.3115,
+        "voi_per_cost": 6.3115,
+        "uncertainty_component": 0.1077,
+        "loss_risk_component": 0.2204,
+        "bias_gap_component": 0.4755,
+        "mean_w3_occ": 0.2307,
+        "expected_local_losses": 2.204
+      },
+      {
+        "site_id": "SITE-083",
+        "region": "SOUTH",
+        "elevation_m": 1514,
+        "audit_cost": 1,
+        "voi_score": 5.8728,
+        "voi_per_cost": 5.8728,
+        "uncertainty_component": 0.1887,
+        "loss_risk_component": 0.0233,
+        "bias_gap_component": 0.4684,
+        "mean_w3_occ": 0.2544,
+        "expected_local_losses": 0.233
+      },
+      {
+        "site_id": "SITE-096",
+        "region": "SOUTH",
+        "elevation_m": 1691,
+        "audit_cost": 1,
+        "voi_score": 5.2232,
+        "voi_per_cost": 5.2232,
+        "uncertainty_component": 0.1204,
+        "loss_risk_component": 0.208,
+        "bias_gap_component": 0.1747,
+        "mean_w3_occ": 0.6311,
+        "expected_local_losses": 2.08
+      },
+      {
+        "site_id": "SITE-031",
+        "region": "SOUTH",
+        "elevation_m": 2045,
+        "audit_cost": 2,
+        "voi_score": 9.0851,
+        "voi_per_cost": 4.5425,
+        "uncertainty_component": 0.3336,
+        "loss_risk_component": 0.4325,
+        "bias_gap_component": 0.4494,
+        "mean_w3_occ": 0.5506,
+        "expected_local_losses": 4.325
+      },
+      {
+        "site_id": "SITE-017",
+        "region": "SOUTH",
+        "elevation_m": 1334,
+        "audit_cost": 2,
+        "voi_score": 7.2684,
+        "voi_per_cost": 3.6342,
+        "uncertainty_component": 0.3163,
+        "loss_risk_component": 0.0566,
+        "bias_gap_component": 0.5277,
+        "mean_w3_occ": 0.4723,
+        "expected_local_losses": 0.566
+      }
+    ]
+  }
+}

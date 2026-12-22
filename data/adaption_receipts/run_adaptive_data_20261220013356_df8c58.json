@@ -1,0 +1,23 @@
+{
+  "receipt_version": "1.0",
+  "run_id": "run_adaptive_data_20261220013356_df8c58",
+  "run_type": "adaptive_data",
+  "dataset_id": "c7511bfe-5cef-454d-a3f9-e97f54885dc9",
+  "model_id": null,
+  "base_model": null,
+  "training_method": null,
+  "purpose": "Nilgiris Ecological Grounding & Taxonomic Optimization",
+  "row_count": 50,
+  "score_before": 8.0,
+  "score_after": 8.7,
+  "grade_before": "B",
+  "grade_after": "B",
+  "improvement_percent": 8.7,
+  "percentile_after": null,
+  "target_win_rate": null,
+  "achieved_win_rate": null,
+  "credits_used": 0.0,
+  "artifact_path": "D:\\Ootyhacks\\Ootyhacks\\data\\species_ecology_adapted.parquet",
+  "extra": {},
+  "timestamp": "2026-12-20T01:33:56Z"
+}

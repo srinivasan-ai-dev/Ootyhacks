@@ -1,0 +1,149 @@
+import { useRef, useState } from "react";
+import type { SubEvent } from "../types/canopy";
+
+interface Props {
+  audioUrl?: string | null;
+  spectrogramUrl?: string | null;
+  pcenUrl?: string | null;
+  audioDiag: Record<string, unknown>;
+  audioEvents: SubEvent[];
+}
+
+export function InteractiveSpectrogram({
+  audioUrl,
+  spectrogramUrl,
+  pcenUrl,
+  audioDiag,
+  audioEvents,
+}: Props) {
+  const [mode, setMode] = useState<"LOGMEL" | "PCEN">("LOGMEL");
+  const [currentTime, setCurrentTime] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  if (!audioDiag.present) {
+    return (
+      <div className="card" style={{ color: "var(--text-muted)", fontSize: 12 }}>
+        No acoustic stream attached (running in Vision/Tabular mode).
+      </div>
+    );
+  }
+
+  const meta = (audioDiag.spectrogram_meta || {}) as Record<string, number>;
+  const activeImg = mode === "PCEN" && pcenUrl ? pcenUrl : spectrogramUrl;
+  const dur = Math.max(0.1, Number(meta.duration_s || audioDiag.duration_s || 4.0));
+  const fMin = Number(meta.f_min_hz || 80);
+  const fMax = Math.max(fMin + 100, Number(meta.f_max_hz || 12000));
+  const wPx = Number(meta.width_px || 960);
+  const hPx = Number(meta.height_px || 360);
+  const pLeft = Number(meta.plot_left_px || 77);
+  const pRight = Number(meta.plot_right_px || 931);
+  const pTop = Number(meta.plot_top_px || 36);
+  const pBot = Number(meta.plot_bottom_px || 310);
+
+  const mapTimeX = (t: number) => pLeft + (Math.min(Math.max(t, 0), dur) / dur) * (pRight - pLeft);
+  const mapFreqY = (f: number) => pBot - (Math.min(Math.max(f, fMin), fMax) - fMin) / (fMax - fMin) * (pBot - pTop);
+
+  const jumpTo = (t: number) => {
+    if (audioRef.current) {
+      audioRef.current.currentTime = t;
+      audioRef.current.play().catch(() => {});
+    }
+  };
+
+  return (
+    <div className="card">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>Bioacoustic Spectrogram</span>
+          {pcenUrl && (
+            <div style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
+              <button
+                type="button"
+                onClick={() => setMode("LOGMEL")}
+                style={{
+                  border: 0,
+                  padding: "2px 8px",
+                  fontSize: 11,
+                  cursor: "pointer",
+                  background: mode === "LOGMEL" ? "var(--emerald-dim)" : "transparent",
+                  color: mode === "LOGMEL" ? "var(--emerald)" : "var(--text-muted)",
+                }}
+              >
+                Log-Mel
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("PCEN")}
+                style={{
+                  border: 0,
+                  padding: "2px 8px",
+                  fontSize: 11,
+                  cursor: "pointer",
+                  background: mode === "PCEN" ? "var(--cyan-dim)" : "transparent",
+                  color: mode === "PCEN" ? "var(--cyan)" : "var(--text-muted)",
+                }}
+              >
+                PCEN Denoised
+              </button>
+            </div>
+          )}
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <span className="pill mono">SNR {Number(audioDiag.snr_active_db ?? 0).toFixed(1)} dB</span>
+          <span className="pill mono">NDSI {Number(audioDiag.ndsi ?? 0).toFixed(2)}</span>
+          <span className="pill mono">ACI {Number(audioDiag.aci_norm ?? 0).toFixed(2)}</span>
+          {Boolean(audioDiag.overlap_detected) && (
+            <span className="pill ambiguous">Overlap ({audioEvents.length} events)</span>
+          )}
+        </div>
+      </div>
+
+      {activeImg && (
+        <div style={{ position: "relative", width: "100%", borderRadius: 8, overflow: "hidden" }}>
+          <img src={activeImg} alt="Audio spectrogram" style={{ display: "block", width: "100%", height: "auto" }} />
+          <svg
+            viewBox={`0 0 ${wPx} ${hPx}`}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+          >
+            {audioEvents.map((ev) => {
+              const x1 = mapTimeX(ev.t_start_s ?? 0);
+              const x2 = mapTimeX(ev.t_end_s ?? dur);
+              const yTop = mapFreqY(ev.f_max_hz ?? fMax);
+              const yBot = mapFreqY(ev.f_min_hz ?? fMin);
+              return (
+                <g key={ev.sub_event_id} style={{ cursor: "pointer" }} onClick={() => jumpTo(ev.t_start_s ?? 0)}>
+                  <rect
+                    x={x1}
+                    y={yTop}
+                    width={Math.max(4, x2 - x1)}
+                    height={Math.max(4, yBot - yTop)}
+                    fill="rgba(16, 185, 129, 0.10)"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                  />
+                  <text x={x1 + 4} y={Math.max(yTop + 13, pTop + 12)} fill="#e6f1f5" fontSize="11" fontWeight="bold">
+                    {ev.band_label} ({Number(ev.band_snr_db ?? 0).toFixed(0)}dB)
+                  </text>
+                </g>
+              );
+            })}
+            {currentTime > 0 && (
+              <line x1={mapTimeX(currentTime)} y1={pTop} x2={mapTimeX(currentTime)} y2={pBot} stroke="#f59e0b" strokeWidth={2} />
+            )}
+          </svg>
+        </div>
+      )}
+
+      {audioUrl && (
+        <audio
+          ref={audioRef}
+          controls
+          src={audioUrl}
+          onTimeUpdate={(e) => setCurrentTime((e.target as HTMLAudioElement).currentTime)}
+          style={{ width: "100%", marginTop: 8, height: 34 }}
+        />
+      )}
+    </div>
+  );
+}
+

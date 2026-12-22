@@ -1,0 +1,23 @@
+{
+  "receipt_version": "1.0",
+  "run_id": "run_invent_20261219145044_0d3ce5",
+  "run_type": "invent",
+  "dataset_id": "a48e64c5-ca77-4838-ba93-65855b4dbf2d",
+  "model_id": null,
+  "base_model": null,
+  "training_method": null,
+  "purpose": "Synthetic Adversarial & QA Suite (Submitted)",
+  "row_count": 300,
+  "score_before": null,
+  "score_after": null,
+  "grade_before": null,
+  "grade_after": null,
+  "improvement_percent": null,
+  "percentile_after": null,
+  "target_win_rate": null,
+  "achieved_win_rate": null,
+  "credits_used": 0.0,
+  "artifact_path": "D:\\Ootyhacks\\Ootyhacks\\data\\adaption_work\\canopy_sft_upload.jsonl",
+  "extra": {},
+  "timestamp": "2026-12-19T14:50:44Z"
+}
