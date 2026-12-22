@@ -1,7 +1,7 @@
 {
   "mission": "PS2_12H_BONUS_THE_GHOST_POPULATION",
-  "generated_at": "2026-12-22T16:42:13Z",
-  "latency_ms": 22677.9,
+  "generated_at": "2026-12-22T17:18:07Z",
+  "latency_ms": 18092.9,
   "n_bootstrap": 13,
   "bootstrap_draws": 12,
   "n_cv_folds": 5,

@@ -1,8 +1,8 @@
 # Mission 02 Bonus Report — THE GHOST POPULATION
 
-- **Generated (UTC):** `2026-12-22T16:42:13Z`
+- **Generated (UTC):** `2026-12-22T17:18:07Z`
 - **Execution Mode:** `OFFLINE_FROZEN_CAL_TO_BLIND` (zero leakage: `CAL=60`, `BLIND=60`)
-- **Runtime:** `22677.9 ms` | **Bootstrap Ensemble:** `1 full-CAL fit + 12 site-block bootstrap draws`
+- **Runtime:** `18092.9 ms` | **Bootstrap Ensemble:** `1 full-CAL fit + 12 site-block bootstrap draws`
 
 ## 1. Multi-Source Data Cleaning & Forensic Audit
 | Dataset | Raw -> Clean | Key Fixes |
